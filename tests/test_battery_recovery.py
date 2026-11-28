@@ -61,18 +61,34 @@ async def test_chunks_resume_and_fill_only_missing_live_fields(battery_store: St
         if len(calls) > 1:
             return httpx.Response(200, json={"errno": 0, "result": []})
         sample = iso(sample_at)
-        return httpx.Response(200, json={"errno": 0, "result": [{
-            "deviceSN": SERIAL,
-            "datas": [
-                {"variable": "SoC", "unit": "%", "data": [{"time": sample, "value": 50}]},
-                {"variable": "batChargePower", "unit": "kW", "data": [
-                    {"time": sample, "value": 1.2}
-                ]},
-                {"variable": "feedinPower", "unit": "W", "data": [
-                    {"time": sample, "value": 100}
-                ]},
-            ],
-        }]})
+        return httpx.Response(
+            200,
+            json={
+                "errno": 0,
+                "result": [
+                    {
+                        "deviceSN": SERIAL,
+                        "datas": [
+                            {
+                                "variable": "SoC",
+                                "unit": "%",
+                                "data": [{"time": sample, "value": 50}],
+                            },
+                            {
+                                "variable": "batChargePower",
+                                "unit": "kW",
+                                "data": [{"time": sample, "value": 1.2}],
+                            },
+                            {
+                                "variable": "feedinPower",
+                                "unit": "W",
+                                "data": [{"time": sample, "value": 100}],
+                            },
+                        ],
+                    }
+                ],
+            },
+        )
 
     client = FoxESS(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     try:
@@ -94,7 +110,8 @@ async def test_chunks_resume_and_fill_only_missing_live_fields(battery_store: St
         assert status["samples_received"] == 1
         async with battery_store.read() as conn:
             row = await one(
-                conn, "SELECT soc_pct,charge_w,export_w FROM battery_readings WHERE at_us=?",
+                conn,
+                "SELECT soc_pct,charge_w,export_w FROM battery_readings WHERE at_us=?",
                 (sample_at,),
             )
             assert tuple(row) == (91, 1200, 450)
@@ -243,11 +260,19 @@ async def test_history_error_pauses_only_recovery_not_live_collection(battery_st
         if request.url.path == HISTORY_PATH:
             return httpx.Response(403)
         assert request.url.path == REALTIME_PATH
-        return httpx.Response(200, json={"errno": 0, "result": [{
-            "deviceSN": SERIAL,
-            "time": datetime.fromtimestamp(at / 1_000_000, UTC).isoformat(),
-            "datas": [{"variable": "SoC", "unit": "%", "value": 60}],
-        }]})
+        return httpx.Response(
+            200,
+            json={
+                "errno": 0,
+                "result": [
+                    {
+                        "deviceSN": SERIAL,
+                        "time": datetime.fromtimestamp(at / 1_000_000, UTC).isoformat(),
+                        "datas": [{"variable": "SoC", "unit": "%", "value": 60}],
+                    }
+                ],
+            },
+        )
 
     client = FoxESS(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     recovery = BatteryRecovery(battery_store, client)
@@ -278,35 +303,45 @@ async def test_api_worker_recovers_history_while_collecting_live(tmp_path: Path)
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
         if request.url.path == REALTIME_PATH:
-            result = [{
-                "deviceSN": SERIAL,
-                "time": iso(at),
-                "datas": [{"variable": "SoC", "unit": "%", "value": 80}],
-            }]
+            result = [
+                {
+                    "deviceSN": SERIAL,
+                    "time": iso(at),
+                    "datas": [{"variable": "SoC", "unit": "%", "value": 80}],
+                }
+            ]
         else:
             assert request.url.path == HISTORY_PATH
-            result = [{
-                "deviceSN": SERIAL,
-                "datas": [
-                    {"variable": "SoC", "unit": "%", "data": [
-                        {"time": iso(historical), "value": 25}
-                    ]},
-                    {"variable": "batChargePower", "unit": "kW", "data": [
-                        {"time": iso(historical), "value": 1.5}
-                    ]},
-                ],
-            }]
+            result = [
+                {
+                    "deviceSN": SERIAL,
+                    "datas": [
+                        {
+                            "variable": "SoC",
+                            "unit": "%",
+                            "data": [{"time": iso(historical), "value": 25}],
+                        },
+                        {
+                            "variable": "batChargePower",
+                            "unit": "kW",
+                            "data": [{"time": iso(historical), "value": 1.5}],
+                        },
+                    ],
+                }
+            ]
         return httpx.Response(200, json={"errno": 0, "result": result})
 
     upstream = FoxESS(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
-    app = create_app(Settings(
-        database=tmp_path / "worker.sqlite3",
-        auth_required=False,
-        secure=False,
-        start_workers=True,
-        allowed_hosts=("testserver",),
-        allowed_origins=("http://testserver",),
-    ))
+    app = create_app(
+        Settings(
+            database=tmp_path / "worker.sqlite3",
+            auth_required=False,
+            secure=False,
+            start_workers=True,
+            allowed_hosts=("testserver",),
+            allowed_origins=("http://testserver",),
+        )
+    )
     app.state.battery_collector.client = upstream
     app.state.battery_recovery.client = upstream
     try:
@@ -321,24 +356,43 @@ async def test_api_worker_recovers_history_while_collecting_live(tmp_path: Path)
             client.headers["X-CSRF-Token"] = (await client.get("/api/auth/session")).json()[
                 "csrf_token"
             ]
-            saved = await client.post("/api/config", json={
-                "expected_revision": 1,
-                "foxess_enabled": True,
-                "foxess_serial": SERIAL,
-                "foxess_api_key": "fixture-key",
-            })
+            saved = await client.post(
+                "/api/config",
+                json={
+                    "expected_revision": 1,
+                    "foxess_enabled": True,
+                    "foxess_serial": SERIAL,
+                    "foxess_api_key": "fixture-key",
+                },
+            )
             assert saved.status_code == 200 and not saved.json()["polling_enabled"]
             start, end = at - 3 * 3600_000_000, at - 3600_000_000
-            queued = await client.post("/api/battery/recovery", json={
-                "expected_revision": 2, "from": iso(start), "to": iso(end),
-            })
+            queued = await client.post(
+                "/api/battery/recovery",
+                json={
+                    "expected_revision": 2,
+                    "from": iso(start),
+                    "to": iso(end),
+                },
+            )
             assert queued.status_code == 202
             async with asyncio.timeout(10):
                 while True:
-                    data = (await client.get("/api/battery", params={
-                        "from": iso(start), "to": iso(end),
-                    })).json()
-                    if data["recovery"]["state"] == "complete" and data["latest"]["soc_pct"] == 80:
+                    data = (
+                        await client.get(
+                            "/api/battery",
+                            params={
+                                "from": iso(start),
+                                "to": iso(end),
+                            },
+                        )
+                    ).json()
+                    if (
+                        data["recovery"]["state"] == "complete"
+                        and data["latest"] is not None
+                        and data["latest"]["soc_pct"] == 80
+                        and data["readings"]
+                    ):
                         break
                     await asyncio.sleep(0.05)
             assert [row["soc_pct"] for row in data["readings"]] == [25]
@@ -351,14 +405,16 @@ async def test_api_worker_recovers_history_while_collecting_live(tmp_path: Path)
 
 
 async def test_battery_recovery_api_and_historical_range_are_independent(tmp_path: Path) -> None:
-    app = create_app(Settings(
-        database=tmp_path / "api.sqlite3",
-        auth_required=False,
-        secure=False,
-        start_workers=False,
-        allowed_hosts=("testserver",),
-        allowed_origins=("http://testserver",),
-    ))
+    app = create_app(
+        Settings(
+            database=tmp_path / "api.sqlite3",
+            auth_required=False,
+            secure=False,
+            start_workers=False,
+            allowed_hosts=("testserver",),
+            allowed_origins=("http://testserver",),
+        )
+    )
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
@@ -370,14 +426,19 @@ async def test_battery_recovery_api_and_historical_range_are_independent(tmp_pat
         at = now_us() // 1_000_000 * 1_000_000
         payload = {"expected_revision": 1, "from": iso(at - 2 * DAY_US), "to": iso(at)}
         assert (await client.post("/api/battery/recovery", json=payload)).status_code == 403
-        client.headers["X-CSRF-Token"] = (await client.get("/api/auth/session")).json()["csrf_token"]
+        client.headers["X-CSRF-Token"] = (await client.get("/api/auth/session")).json()[
+            "csrf_token"
+        ]
         assert (await client.post("/api/battery/recovery", json=payload)).status_code == 422
-        configured = await client.post("/api/config", json={
-            "expected_revision": 1,
-            "foxess_enabled": True,
-            "foxess_serial": SERIAL,
-            "foxess_api_key": "fixture-key",
-        })
+        configured = await client.post(
+            "/api/config",
+            json={
+                "expected_revision": 1,
+                "foxess_enabled": True,
+                "foxess_serial": SERIAL,
+                "foxess_api_key": "fixture-key",
+            },
+        )
         assert configured.status_code == 200 and not configured.json()["polling_enabled"]
         assert (await client.post("/api/battery/recovery", json=payload)).status_code == 409
         payload["expected_revision"] = 2
@@ -404,30 +465,52 @@ async def test_battery_recovery_api_and_historical_range_are_independent(tmp_pat
         assert [row["soc_pct"] for row in history["readings"]] == [25]
         assert history["latest"]["soc_pct"] == 80
         assert (await client.get("/api/battery")).json()["readings"][0]["soc_pct"] == 80
-        assert (await client.get("/api/battery", params={"from": params["from"]})).status_code == 422
-        assert (await client.get("/api/battery", params={
-            "from": iso(at - 32 * DAY_US), "to": iso(at),
-        })).status_code == 422
-        assert (await client.get("/api/battery", params={
-            "from": "0001-01-01T00:00:00+14:00", "to": "0001-01-02T00:00:00+14:00",
-        })).status_code == 422
-        assert (await client.post("/api/battery/recovery", json={
-            **payload, "from": "0001-01-01T00:00:00+14:00",
-            "to": "0001-01-02T00:00:00+14:00",
-        })).status_code == 422
+        assert (
+            await client.get("/api/battery", params={"from": params["from"]})
+        ).status_code == 422
+        assert (
+            await client.get(
+                "/api/battery",
+                params={
+                    "from": iso(at - 32 * DAY_US),
+                    "to": iso(at),
+                },
+            )
+        ).status_code == 422
+        assert (
+            await client.get(
+                "/api/battery",
+                params={
+                    "from": "0001-01-01T00:00:00+14:00",
+                    "to": "0001-01-02T00:00:00+14:00",
+                },
+            )
+        ).status_code == 422
+        assert (
+            await client.post(
+                "/api/battery/recovery",
+                json={
+                    **payload,
+                    "from": "0001-01-01T00:00:00+14:00",
+                    "to": "0001-01-02T00:00:00+14:00",
+                },
+            )
+        ).status_code == 422
         async with store.read() as conn:
             assert (await one(conn, "SELECT count(*) FROM recovery_state"))[0] == 0
 
 
 async def test_history_range_limit_reports_truncation(tmp_path: Path) -> None:
-    app = create_app(Settings(
-        database=tmp_path / "limit.sqlite3",
-        auth_required=False,
-        secure=False,
-        start_workers=False,
-        allowed_hosts=("testserver",),
-        allowed_origins=("http://testserver",),
-    ))
+    app = create_app(
+        Settings(
+            database=tmp_path / "limit.sqlite3",
+            auth_required=False,
+            secure=False,
+            start_workers=False,
+            allowed_hosts=("testserver",),
+            allowed_origins=("http://testserver",),
+        )
+    )
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
@@ -435,18 +518,22 @@ async def test_history_range_limit_reports_truncation(tmp_path: Path) -> None:
         ) as client,
     ):
         store = app.state.store
-        await store.save_config(ConfigUpdate(
-            expected_revision=1,
-            foxess_api_key=SecretStr("fixture-key"),
-            foxess_serial=SERIAL,
-            foxess_enabled=True,
-        ))
+        await store.save_config(
+            ConfigUpdate(
+                expected_revision=1,
+                foxess_api_key=SecretStr("fixture-key"),
+                foxess_serial=SERIAL,
+                foxess_enabled=True,
+            )
+        )
         at = now_us() // 1_000_000 * 1_000_000
         async with store.write() as conn:
             await conn.executemany(
                 "INSERT INTO battery_readings VALUES(?,?,?,?,?,?,?)",
-                [(SERIAL, at - (5001 - i) * 1_000_000, 50, None, None, None, None)
-                 for i in range(5001)],
+                [
+                    (SERIAL, at - (5001 - i) * 1_000_000, 50, None, None, None, None)
+                    for i in range(5001)
+                ],
             )
         data = (await client.get("/api/battery")).json()
         assert data["truncated"] and len(data["readings"]) == 5000

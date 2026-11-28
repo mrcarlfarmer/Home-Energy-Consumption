@@ -388,9 +388,7 @@ def create_app(
             if (start is None) != (to is None):
                 raise ValueError("Supply both from and to for battery history")
             left, right = (
-                bounds(start, to)
-                if start is not None and to is not None
-                else (at - DAY_US, at)
+                bounds(start, to) if start is not None and to is not None else (at - DAY_US, at)
             )
             if right - left > 31 * DAY_US:
                 raise ValueError("Battery history ranges are limited to 31 days")

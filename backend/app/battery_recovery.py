@@ -77,8 +77,19 @@ class BatteryRecovery:
                 "expired=excluded.expired,error_code=excluded.error_code,"
                 "retry_at_us=excluded.retry_at_us,attempts=excluded.attempts,"
                 "last_attempt_us=excluded.last_attempt_us",
-                (serial, start, cursor, end, samples, empty, expired,
-                 error_code, retry_at, attempts, last_attempt),
+                (
+                    serial,
+                    start,
+                    cursor,
+                    end,
+                    samples,
+                    empty,
+                    expired,
+                    error_code,
+                    retry_at,
+                    attempts,
+                    last_attempt,
+                ),
             )
         self.notify()
         status = await self.status(serial)

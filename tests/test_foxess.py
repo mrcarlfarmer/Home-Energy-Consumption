@@ -83,30 +83,32 @@ async def test_signed_history_joins_partial_series_and_preserves_dst_offsets() -
             200,
             json={
                 "errno": 0,
-                "result": [{
-                    "deviceSN": "H1-TEST",
-                    "datas": [
-                        {
-                            "variable": "SoC",
-                            "unit": "%",
-                            "data": [
-                                {"time": "2024-10-27 01:30:00 BST+0100", "value": 44},
-                                {"time": "2024-10-27 01:30:00 GMT+0000", "value": 45},
-                                {"time": "2024-10-27 02:00:00 UTC+0000", "value": 46},
-                            ],
-                        },
-                        {
-                            "variable": "batChargePower",
-                            "unit": "kW",
-                            "data": [{"time": "2024-10-27T00:30:00Z", "value": 1.25}],
-                        },
-                        {
-                            "variable": "feedinPower",
-                            "unit": "kW",
-                            "data": [{"time": "2024-10-27 01:30:00", "value": 0.3}],
-                        },
-                    ],
-                }],
+                "result": [
+                    {
+                        "deviceSN": "H1-TEST",
+                        "datas": [
+                            {
+                                "variable": "SoC",
+                                "unit": "%",
+                                "data": [
+                                    {"time": "2024-10-27 01:30:00 BST+0100", "value": 44},
+                                    {"time": "2024-10-27 01:30:00 GMT+0000", "value": 45},
+                                    {"time": "2024-10-27 02:00:00 UTC+0000", "value": 46},
+                                ],
+                            },
+                            {
+                                "variable": "batChargePower",
+                                "unit": "kW",
+                                "data": [{"time": "2024-10-27T00:30:00Z", "value": 1.25}],
+                            },
+                            {
+                                "variable": "feedinPower",
+                                "unit": "kW",
+                                "data": [{"time": "2024-10-27 01:30:00", "value": 0.3}],
+                            },
+                        ],
+                    }
+                ],
             },
         )
 
@@ -160,9 +162,11 @@ async def test_history_rate_limit_is_shared_with_realtime() -> None:
 def test_history_rejects_mismatched_malformed_and_out_of_range_data() -> None:
     start = timestamp_us("2024-10-27T00:00:00Z")
     end = timestamp_us("2024-10-27T02:00:00Z")
-    block = {"variable": "SoC", "unit": "%", "data": [
-        {"time": "2024-10-27T00:30:00Z", "value": 50}
-    ]}
+    block = {
+        "variable": "SoC",
+        "unit": "%",
+        "data": [{"time": "2024-10-27T00:30:00Z", "value": 50}],
+    }
     with pytest.raises(FoxESSError, match="foxess_device_mismatch"):
         parse_history([{"deviceSN": "OTHER", "datas": [block]}], "H1-TEST", start, end)
     with pytest.raises(FoxESSError, match="foxess_invalid_history"):
@@ -252,8 +256,8 @@ async def test_collector_upserts_timestamped_samples(tmp_path: Path) -> None:
         await collector.collect(config)
         async with store.read() as conn:
             row = await one(
-                conn, "SELECT count(*),max(soc_pct),max(charge_w),max(discharge_w) "
-                "FROM battery_readings"
+                conn,
+                "SELECT count(*),max(soc_pct),max(charge_w),max(discharge_w) FROM battery_readings",
             )
             assert tuple(row) == (1, 55, 1250, 500)
         assert collector.health["state"] == "running"
