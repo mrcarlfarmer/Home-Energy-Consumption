@@ -33,6 +33,9 @@ async def test_upgrade_resumes_service_failure_and_preserves_other_settings(
     path = store.path
     await store.close()
     with sqlite3.connect(path) as conn:
+        conn.execute("DROP TABLE battery_readings")
+        for field in ("foxess_enabled", "foxess_serial", "foxess_api_key"):
+            conn.execute(f"ALTER TABLE app_config DROP COLUMN {field}")
         conn.execute("PRAGMA user_version=10")
     await store.open()
     state = await store.recovery(DEVICE)

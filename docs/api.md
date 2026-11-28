@@ -66,6 +66,22 @@ The test endpoint also enforces a 45-second local cooldown before any upstream a
 
 A successful test of the already saved account/key/device resumes an error-paused collector only if polling was already enabled. Draft tests never replace saved settings or enable disabled collection. Malformed telemetry is rejected; stale source readings are reported as warnings.
 
+## FoxESS battery samples
+
+`GET /api/battery` returns the independent FoxESS collector health and up to
+5,000 timestamped battery power/SOC samples from the past 24 hours for the
+configured serial number. Missing values are null, not zero. Collection is
+disabled by default and uses a five-minute polling interval. The Open API can
+return delayed samples; samples over 15 minutes old are rejected as stale.
+Samples are retained for the raw retention period, and there is no historical
+backfill or battery energy/payback calculation yet.
+
+Settings `foxess_serial`, `foxess_api_key` and `foxess_enabled` use the existing
+revision-protected configuration endpoint. Omitted key preserves it, null clears
+it only when collection is disabled. `GET /api/config` returns only
+`has_foxess_api_key`, never the secret. The integration only sends read requests;
+no inverter controls are used.
+
 ## Historical gap recovery
 
 `POST /api/recovery` accepts `expected_revision`, `device_id`, RFC3339 `from`

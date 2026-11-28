@@ -7,6 +7,7 @@ export interface Config {
   home_assistant_enabled: boolean; has_home_assistant_token: boolean;
   tariff_pricing_enabled: boolean;
   ev_savings_from: string | null;
+  foxess_serial: string | null; foxess_enabled: boolean; has_foxess_api_key: boolean;
 }
 export interface TariffStatus {
   enabled: boolean; state: string; error_code: string | null;

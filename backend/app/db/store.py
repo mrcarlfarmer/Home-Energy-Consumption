@@ -106,6 +106,7 @@ class Store:
                         "009_daily_recovery.sql",
                         "010_diagnostics.sql",
                         "011_reliable_collection.sql",
+                        "012_battery.sql",
                     )
                     if version > len(migrations):
                         raise RuntimeError("Database schema is newer than this application")
@@ -191,10 +192,12 @@ class Store:
             result = dict(await one(conn, "SELECT * FROM app_config WHERE singleton=1"))
             result["has_api_key"] = bool(result.pop("octopus_api_key"))
             result["has_home_assistant_token"] = bool(result.pop("home_assistant_token"))
+            result["has_foxess_api_key"] = bool(result.pop("foxess_api_key"))
             result.pop("singleton")
             result["polling_enabled"] = bool(result["polling_enabled"])
             result["home_assistant_enabled"] = bool(result["home_assistant_enabled"])
             result["tariff_pricing_enabled"] = bool(result["tariff_pricing_enabled"])
+            result["foxess_enabled"] = bool(result["foxess_enabled"])
             result["thresholds_w"] = list(THRESHOLDS)
             async with conn.execute(
                 "SELECT device_id,label FROM devices ORDER BY created_at_us"
@@ -215,6 +218,8 @@ class Store:
                     config["octopus_api_key"] = value.get_secret_value() if value else None
                 elif field == "home_assistant_token":
                     config[field] = value.get_secret_value() if value else None
+                elif field == "foxess_api_key":
+                    config[field] = value.get_secret_value() if value else None
                 else:
                     if value is None and field in {
                         "polling_enabled",
@@ -222,6 +227,7 @@ class Store:
                         "display_timezone",
                         "home_assistant_enabled",
                         "tariff_pricing_enabled",
+                        "foxess_enabled",
                     }:
                         raise ValueError(f"{field} cannot be null")
                     config[field] = value
@@ -245,6 +251,10 @@ class Store:
                 config[x] for x in ("octopus_api_key", "account_number", "active_device_id")
             ):
                 raise ValueError("An API key, account and meter are required for tariff pricing")
+            if config["foxess_enabled"] and not all(
+                config[x] for x in ("foxess_api_key", "foxess_serial")
+            ):
+                raise ValueError("A FoxESS API key and inverter serial are required")
             if config["ev_savings_from"] and not all(
                 config[x]
                 for x in ("home_assistant_url", "home_assistant_entity", "active_device_id")
@@ -275,7 +285,8 @@ class Store:
                 "UPDATE app_config SET revision=revision+1,account_number=?,active_device_id=?,"
                 "octopus_api_key=?,polling_enabled=?,poll_interval_seconds=?,display_timezone=?,"
                 "home_assistant_url=?,home_assistant_token=?,home_assistant_entity=?,home_assistant_enabled=?,"
-                "tariff_pricing_enabled=?,ev_savings_from=?,updated_at_us=? WHERE singleton=1",
+                "tariff_pricing_enabled=?,ev_savings_from=?,foxess_api_key=?,foxess_serial=?,"
+                "foxess_enabled=?,updated_at_us=? WHERE singleton=1",
                 tuple(
                     config[x]
                     for x in (
@@ -291,6 +302,9 @@ class Store:
                         "home_assistant_enabled",
                         "tariff_pricing_enabled",
                         "ev_savings_from",
+                        "foxess_api_key",
+                        "foxess_serial",
+                        "foxess_enabled",
                     )
                 )
                 + (now_us(),),
@@ -1124,6 +1138,7 @@ class Store:
                 "AND cursor_us<?",
                 (raw_cutoff,),
             )
+            await conn.execute("DELETE FROM battery_readings WHERE at_us<?", (raw_cutoff,))
         self.last_maintenance_at = iso(at)
         return count
 
