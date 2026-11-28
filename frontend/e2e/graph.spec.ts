@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { DailyPeaks } from "../src/api";
+import type { DailyPeaks, History } from "../src/api";
 
 test.use({ baseURL: "http://127.0.0.1:8767" });
 
@@ -112,6 +112,84 @@ test("EV charging power remains visible in both analysis views", async ({ page }
   await page.getByRole("switch", { name: "Exclude EV charging", exact: true }).uncheck();
   await expect(page.locator("#chart .u-legend")).toContainText("EV charging (W)");
   await expect(page.locator("#peak")).toHaveText("8 kW");
+});
+
+test("zero and unsupported EV power are hidden in overview and daily charts", async ({ page }) => {
+  let allZero = false;
+  let overviewHistory: History;
+  let dailyHistory: History;
+  const setEVValues = (history: History): History => {
+    const count = history.series.bucket_end_epoch_s.length;
+    expect(count).toBeGreaterThanOrEqual(8);
+    const indices = Array.from({ length: 8 }, (_, i) => Math.floor((count - 1) * i / 7));
+    history.series = Object.fromEntries(Object.entries(history.series).map(([key, values]) =>
+      [key, indices.map(index => values[index])])) as History["series"];
+    history.series.mean_ev_w = allZero ? [0, 0, 0, 0, 0, 0, 0, 0] : [0, 0, 7000, 0, null, 4000, 0, 0];
+    history.series.ev_coverage_pct = [100, 100, 100, 100, 100, 50, 100, 100];
+    return history;
+  };
+  await page.route("**/api/analytics/history?**", async route => {
+    const response = await route.fetch();
+    overviewHistory = setEVValues(await response.json());
+    await route.fulfill({ response, json: overviewHistory });
+  });
+  await page.route("**/api/analytics/day?**", async route => {
+    const response = await route.fetch();
+    const day = await response.json();
+    dailyHistory = setEVValues(day.history);
+    await route.fulfill({ response, json: day });
+  });
+  const checkMixedChart = async (target: string, history: History) => {
+    const row = page.locator(`${target} .u-legend tr`).filter({ hasText: "EV charging (W)" });
+    await expect(row).toBeVisible();
+    await page.locator(`${target} .u-over`).scrollIntoViewIfNeeded();
+    const box = (await page.locator(`${target} .u-over`).boundingBox())!;
+    const min = new Date(history.from).getTime() / 1000;
+    const max = new Date(history.to).getTime() / 1000;
+    const hover = async (index: number) => {
+      const position = (history.series.bucket_end_epoch_s[index] - min) / (max - min);
+      await page.mouse.move(box.x + position * box.width, box.y + box.height / 2);
+    };
+    await hover(2);
+    await expect(row.locator(".u-value")).toHaveText("7,000");
+    const positions = [2, 3, 4, 5].map(index =>
+      (history.series.bucket_end_epoch_s[index] - min) / (max - min));
+    const pointsDrawn = await page.locator(target).evaluate((element, fractions) => {
+      const canvas = element.querySelector("canvas")!;
+      const overlay = element.querySelector(".u-over")!.getBoundingClientRect();
+      const bounds = canvas.getBoundingClientRect();
+      const hex = getComputedStyle(element).getPropertyValue("--chart-ev").trim().slice(1);
+      const rgb = [0, 2, 4].map(offset => parseInt(hex.slice(offset, offset + 2), 16));
+      return fractions.map(fraction => {
+        const x = Math.round((overlay.left - bounds.left + overlay.width * fraction) * canvas.width / bounds.width);
+        const pixels = canvas.getContext("2d")!.getImageData(Math.max(0, x - 2), 0, 5, canvas.height).data;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i + 3] && rgb.every((channel, j) => Math.abs(pixels[i + j] - channel) < 25)) return true;
+        }
+        return false;
+      });
+    }, positions);
+    expect(pointsDrawn).toEqual([true, false, false, false]);
+    for (const index of [1, 3, 4, 5]) {
+      await hover(index);
+      await expect(row.locator(".u-value")).toHaveText("");
+    }
+  };
+  await page.goto("/");
+  await expect(page.locator("#chart .u-legend")).toContainText("EV charging (W)");
+  await checkMixedChart("#chart", overviewHistory!);
+  await expect(page.locator("#ev-chart-status")).toContainText("Zero power is hidden");
+  await page.locator("#days a").first().click();
+  await expect(page.locator("#day-chart .u-legend")).toContainText("EV charging (W)");
+  await checkMixedChart("#day-chart", dailyHistory!);
+
+  allZero = true;
+  await page.getByRole("button", { name: "Refresh this day", exact: true }).click();
+  await expect(page.locator("#day-chart .u-legend")).not.toContainText("EV charging (W)");
+  await page.getByRole("link", { name: "Back to overview", exact: false }).click();
+  await page.getByRole("button", { name: "Refresh graph", exact: true }).click();
+  await expect(page.locator("#chart .u-legend")).not.toContainText("EV charging (W)");
+  await expect(page.locator("#ev-chart-status")).toContainText("No non-zero EV power");
 });
 
 test("12-hour and custom windows move by their exact width and show five expanded daily peaks", async ({ page }) => {

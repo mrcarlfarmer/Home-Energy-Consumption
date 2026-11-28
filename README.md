@@ -28,13 +28,21 @@ five minutes independently of Octopus collection. Other FoxESS applications
 share the vendor's daily request allowance.
 
 The overview shows the latest recorded state of charge, charging, discharging and
-inverter-reported export power, plus samples from the last 24 hours. Measurements
-are source-timestamped and may be delayed or unavailable; a stale sample does not
-become a new reading. Battery samples are retained for the configured raw
-retention period (normally 30 days). Earlier history is not currently recovered.
-Daily energy totals, supplier export settlement, Axle rewards and payback
-calculations are not yet implemented; inverter export power is not proof of
-settled export or payment.
+inverter-reported export power. The overview and daily demand charts overlay
+battery charging and discharging in watts, with state of charge on a separate
+0–100% axis. They plot stored samples at their recorded times without filling in
+missing history. Select a shorter window if more than 5,000 samples are available.
+Choose **Recover battery history** to request available FoxESS samples for that
+window independently of Octopus meter recovery. The persistent recovery pass
+continues after a restart and does not stop live collection. It excludes the
+newest three minutes and is limited to the configured raw retention period
+(normally 30 days, at most 31 days per request).
+
+Measurements are source-timestamped and may be delayed, missing or unavailable
+from FoxESS; completing a recovery pass does not establish complete coverage.
+Expired samples are not restored. Daily energy totals, supplier export settlement,
+Axle rewards and payback calculations are not yet implemented; inverter export
+power is not proof of settled export or payment.
 
 ## Run on a Raspberry Pi
 

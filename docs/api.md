@@ -68,13 +68,39 @@ A successful test of the already saved account/key/device resumes an error-pause
 
 ## FoxESS battery samples
 
-`GET /api/battery` returns the independent FoxESS collector health and up to
-5,000 timestamped battery power/SOC samples from the past 24 hours for the
-configured serial number. Missing values are null, not zero. Collection is
-disabled by default and uses a five-minute polling interval. The Open API can
-return delayed samples; samples over 15 minutes old are rejected as stale.
-Samples are retained for the raw retention period, and there is no historical
-backfill or battery energy/payback calculation yet.
+`GET /api/battery` returns the independent FoxESS collector health, latest
+retained sample, recovery status and up to 5,000 timestamped power/SOC samples
+for the configured serial. It defaults to the past 24 hours; supply both
+timezone-aware RFC3339 `from` and `to` for another half-open range of at most
+31 days. `retained_from` reports the current raw retention boundary, and
+`truncated` indicates that only the newest 5,000 samples in the range are shown.
+Missing values are null, not zero. Collection is disabled by default and uses a
+five-minute polling interval. Realtime samples over 15 minutes old are rejected
+as stale. Battery energy/payback calculation is not yet available.
+
+`POST /api/battery/recovery` accepts `expected_revision`, RFC3339 `from` and
+`to` and returns 202 with the queued recovery status. It requires the normal
+authenticated session, CSRF/Origin protections and enabled FoxESS collection,
+but does not require Octopus polling. The range is limited to retained raw
+history and 31 days; the newest three minutes are excluded. A boundary within
+one minute of the retention cutoff is clipped. Pending or paused work for the
+same serial is merged rather than discarded. Revision conflicts return 409,
+invalid ranges or disabled FoxESS collection return 422, and storage pressure
+returns 507.
+
+`GET /api/battery/recovery` returns `enabled`, `config_revision` and the
+recovery status for the configured serial. The status includes `state`, `from`,
+`cursor`, `to`, `samples_received`, `empty_windows`, `expired`, `error_code`,
+`retry_at` and `last_attempt_at`. It is also included in `GET /api/battery`.
+The persisted worker queries FoxESS in windows no longer than 24 hours and
+shares a rate governor with realtime collection, including vendor `Retry-After`
+cooldowns. Temporary errors back off across restarts; permanent errors pause
+recovery until another request. Disabling
+collection retains pending work until it is enabled again. `samples_received`
+counts returned sample timestamps, not necessarily newly inserted rows;
+overlapping data only fills missing fields. Empty responses and a completed
+pass do not prove complete coverage, and samples that expire while the job runs
+are not reinserted.
 
 Settings `foxess_serial`, `foxess_api_key` and `foxess_enabled` use the existing
 revision-protected configuration endpoint. Omitted key preserves it, null clears

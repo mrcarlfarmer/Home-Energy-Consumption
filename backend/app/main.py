@@ -37,6 +37,7 @@ from app.api_models import (
 )
 from app.auth import COOKIE, SESSION_SECONDS, Auth, Session, hash_password
 from app.battery_collector import BatteryCollector
+from app.battery_recovery import BatteryRecovery
 from app.db.store import Conflict, Store, one
 from app.diagnostics import Diagnostics
 from app.ev_collector import EVCollector
@@ -44,6 +45,7 @@ from app.foxess import FoxESS
 from app.home_assistant import HomeAssistant, HomeAssistantError
 from app.kraken import Kraken, KrakenError
 from app.models import (
+    BatteryRecoveryRequest,
     ConfigUpdate,
     HomeAssistantTest,
     Login,
@@ -57,7 +59,7 @@ from app.models import (
 )
 from app.poller import Poller
 from app.settings import Settings
-from app.storage import StoragePressure
+from app.storage import DAY_US, StoragePressure
 from app.streaming import Hub
 from app.tariffs import TariffPricing
 
@@ -165,6 +167,7 @@ def create_app(
     tariff_pricing = TariffPricing(store, kraken, poller.publish)
     foxess = FoxESS()
     battery_collector = BatteryCollector(store, foxess)
+    battery_recovery = BatteryRecovery(store, foxess)
     poller.ev_health = ev_collector.health
     analysis_lock, test_lock = asyncio.Lock(), asyncio.Lock()
     next_test = 0.0
@@ -226,6 +229,7 @@ def create_app(
                         asyncio.create_task(ev_collector.run_live()),
                         asyncio.create_task(tariff_pricing.run()),
                         asyncio.create_task(battery_collector.run()),
+                        asyncio.create_task(battery_recovery.run()),
                     ]
                 )
                 if settings.auth_required:
@@ -260,6 +264,7 @@ def create_app(
     app.state.ev_collector = ev_collector
     app.state.tariff_pricing = tariff_pricing
     app.state.battery_collector = battery_collector
+    app.state.battery_recovery = battery_recovery
     app.add_middleware(SecurityMiddleware, settings=settings)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.allowed_hosts))
 
@@ -369,43 +374,100 @@ def create_app(
         await ev_collector.reconfigure()
         await tariff_pricing.reconfigure()
         battery_collector.reconfigure()
+        battery_recovery.reconfigure()
         return await store.public_config()
 
     @app.get("/api/battery")
-    async def battery_data(session: SessionDep) -> dict[str, Any]:
+    async def battery_data(
+        session: SessionDep,
+        start: Annotated[str | None, Query(alias="from")] = None,
+        to: str | None = None,
+    ) -> dict[str, Any]:
+        at = now_us()
+        try:
+            if (start is None) != (to is None):
+                raise ValueError("Supply both from and to for battery history")
+            left, right = (
+                bounds(start, to)
+                if start is not None and to is not None
+                else (at - DAY_US, at)
+            )
+            if right - left > 31 * DAY_US:
+                raise ValueError("Battery history ranges are limited to 31 days")
+        except (ValueError, OverflowError) as exc:
+            raise Problem(422, "invalid_battery_range", str(exc)) from exc
         config = await store.config()
         serial = config["foxess_serial"]
         rows: list[dict[str, Any]] = []
+        latest: dict[str, Any] | None = None
+        retained_from = max(0, at - store.policy.raw_days * DAY_US)
+        truncated = False
+
+        def public_row(row: aiosqlite.Row) -> dict[str, Any]:
+            return {
+                "read_at": iso(row["at_us"]),
+                **{
+                    name: row[name]
+                    for name in ("soc_pct", "charge_w", "discharge_w", "export_w", "import_w")
+                },
+            }
+
         if serial:
             async with store.read() as conn:
                 async with conn.execute(
                     "SELECT at_us,soc_pct,charge_w,discharge_w,export_w,import_w "
-                    "FROM battery_readings WHERE serial=? AND at_us>=? "
-                    "ORDER BY at_us DESC LIMIT 5000",
-                    (serial, now_us() - 24 * 3600 * 1_000_000),
+                    "FROM battery_readings WHERE serial=? AND at_us>=? AND at_us<? "
+                    "ORDER BY at_us DESC LIMIT 5001",
+                    (serial, max(left, retained_from), right),
                 ) as cursor:
-                    rows = [
-                        {
-                            "read_at": iso(row["at_us"]),
-                            **{
-                                name: row[name]
-                                for name in (
-                                    "soc_pct",
-                                    "charge_w",
-                                    "discharge_w",
-                                    "export_w",
-                                    "import_w",
-                                )
-                            },
-                        }
-                        for row in await cursor.fetchall()
-                    ]
-                    rows.reverse()
+                    result = list(await cursor.fetchall())
+                truncated = len(result) > 5000
+                rows = [public_row(row) for row in reversed(result[:5000])]
+                async with conn.execute(
+                    "SELECT at_us,soc_pct,charge_w,discharge_w,export_w,import_w "
+                    "FROM battery_readings WHERE serial=? AND at_us>=? "
+                    "ORDER BY at_us DESC LIMIT 1",
+                    (serial, retained_from),
+                ) as cursor:
+                    latest_row = await cursor.fetchone()
+                    latest = public_row(latest_row) if latest_row else None
         return {
             "enabled": bool(config["foxess_enabled"]),
+            "config_revision": config["revision"],
             "health": dict(battery_collector.health),
+            "from": iso(left),
+            "to": iso(right),
+            "retained_from": iso(retained_from),
+            "truncated": truncated,
+            "latest": latest,
             "readings": rows,
+            "recovery": await battery_recovery.status(serial),
         }
+
+    @app.get("/api/battery/recovery")
+    async def battery_recovery_status(session: SessionDep) -> dict[str, Any]:
+        config = await store.config()
+        return {
+            "enabled": bool(config["foxess_enabled"]),
+            "config_revision": config["revision"],
+            "recovery": await battery_recovery.status(config["foxess_serial"]),
+        }
+
+    @app.post("/api/battery/recovery", status_code=202)
+    async def request_battery_recovery(
+        data: BatteryRecoveryRequest, session: SessionDep
+    ) -> dict[str, Any]:
+        try:
+            start, end = bounds(data.from_, data.to)
+            if (await store.capacity())["storage_paused"]:
+                raise StoragePressure("Storage capacity exhausted")
+            return await battery_recovery.request(start, end, data.expected_revision)
+        except Conflict as exc:
+            raise Problem(409, "config_conflict", str(exc)) from exc
+        except (ValueError, OverflowError) as exc:
+            raise Problem(422, "invalid_battery_recovery_range", str(exc)) from exc
+        except StoragePressure as exc:
+            raise Problem(507, "storage_limit_reached", str(exc)) from exc
 
     @app.get("/api/tariff", response_model=TariffStatus)
     async def tariff_status(

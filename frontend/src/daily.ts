@@ -1,4 +1,4 @@
-import { api, Config, DayAnalysis, DayEvent, PricingEstimate, RecoveryStatus, Snapshot, Summary } from "./api";
+import { api, ApiError, BatteryData, Config, DayAnalysis, DayEvent, PricingEstimate, RecoveryStatus, Snapshot, Summary } from "./api";
 import { DemandChart } from "./charts";
 
 type View = "demand" | "ev" | "coverage";
@@ -25,6 +25,7 @@ export class DailyPage {
   private chart?: DemandChart;
   private pending?: AbortController;
   private data?: DayAnalysis;
+  private battery?: BatteryData;
   private key = "";
   private date = "";
   private view: View = "demand";
@@ -69,21 +70,29 @@ export class DailyPage {
       date: this.date, device_id: this.device, timezone: this.timezone, exclude_ev: String(this.excludeEV),
     });
     const key = query.toString();
-    if (!reload && key === this.key && this.data) { this.render(); return; }
+    const controller = new AbortController();
+    this.pending = controller;
+    if (this.battery?.config_revision !== config.revision) this.battery = undefined;
+    if (!reload && key === this.key && this.data) {
+      this.render();
+      await this.loadBattery(this.data, config, controller);
+      if (this.pending === controller) this.pending = undefined;
+      return;
+    }
     this.data = undefined; this.key = ""; this.focusWindow = undefined;
+    this.battery = undefined;
     this.recoveryText = ""; this.recoveryQueued = false;
     const message = document.getElementById("message");
     if (message) message.textContent = "";
     this.chart?.destroy(); this.chart = undefined;
     this.target.innerHTML = `${this.header()}<section class="day-panel"><p id="day-loading" role="status">Loading recorded data for this calendar day...</p></section>`;
     this.bind();
-    const controller = new AbortController();
-    this.pending = controller;
     try {
       const data = await api<DayAnalysis>(`/api/analytics/day?${query}`, undefined, controller.signal);
       if (controller.signal.aborted || !this.active) return;
       this.data = data; this.key = key; this.timezone = data.timezone;
       this.render();
+      await this.loadBattery(data, config, controller);
     } catch (error) {
       if (controller.signal.aborted || !this.active) return;
       this.target.innerHTML = `${this.header()}<section class="day-panel"><h2>Daily analysis unavailable</h2><p id="day-error" role="alert"></p><button id="day-retry">Retry this day</button></section>`;
@@ -92,6 +101,35 @@ export class DailyPage {
       this.bind();
       this.onError(error);
     } finally { if (this.pending === controller) this.pending = undefined; }
+  }
+
+  private async loadBattery(day: DayAnalysis, config: Config, controller: AbortController): Promise<void> {
+    if (!this.chart || !config.foxess_enabled || this.battery) return;
+    const note = this.target.querySelector("#day-battery-status");
+    const { from, to } = day.history;
+    const query = new URLSearchParams({ from, to });
+    try {
+      const data = await api<BatteryData>(`/api/battery?${query}`, undefined, controller.signal);
+      if (controller.signal.aborted) return;
+      if (data.config_revision !== config.revision || config.revision !== this.configuration().revision) {
+        if (note) note.textContent = "Settings changed. Refresh this day to load battery readings.";
+        return;
+      }
+      this.battery = data;
+      this.chart?.setBattery(data.enabled ? data : undefined);
+      if (note) note.textContent = this.batteryNote();
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (note) note.textContent = `Battery readings unavailable: ${error instanceof Error ? error.message : "Request failed"}.`;
+      if (error instanceof ApiError && error.status === 401) this.onError(error);
+    }
+  }
+
+  private batteryNote(): string {
+    if (!this.battery) return "Loading battery readings...";
+    if (!this.battery.enabled) return "FoxESS battery collection is disabled.";
+    if (!this.battery.readings.length) return "No battery samples in this window.";
+    return this.battery.truncated ? "Only the newest 5,000 battery samples are shown." : "";
   }
 
   private link(date = this.date, view = this.view, basis = this.excludeEV): string {
@@ -150,6 +188,8 @@ export class DailyPage {
         const key = this.target.querySelector<HTMLElement>("#day-threshold-key");
         if (key) key.hidden = !indicators.threshold;
       });
+      if (this.configuration().foxess_enabled && this.battery?.enabled
+        && this.battery.config_revision === this.configuration().revision) this.chart.setBattery(this.battery);
       this.chart.update(data.history, data.tariff.rates, data.charging, data.tariff.unresolved, {
         timezone: data.timezone, grid: data.grid_history,
         gaps: data.meter_gaps,
@@ -161,8 +201,9 @@ export class DailyPage {
   private graph(): string {
     return `<section class="day-panel"><div class="section-heading"><div><h2>Demand, charging &amp; household rates</h2><p class="note">${escape(this.timezone)} &middot; chart buckets: ${this.data!.history.interval_seconds / 60} min</p></div><div class="day-chart-controls"><button class="secondary" id="day-full">Full day</button><button class="secondary" id="day-peak" ${this.summary().sampled_peak_at ? "" : "disabled"}>Peak window</button></div></div>
       <div id="day-chart" aria-label="Calendar day demand chart"></div>
+      ${this.configuration().foxess_enabled ? `<p id="day-battery-status" class="note" role="status">${this.batteryNote()}</p>` : ""}
       <div class="chart-indicators"><span class="off-peak-key">Scheduled off-peak</span><span class="bonus-key">Estimated EV bonus slot</span><span class="charging-key">Recorded EV charging</span><span class="unresolved-key">Unresolved rate</span><span class="day-gap-key">Missing meter data</span>${this.data!.exclude_ev ? '<span class="day-transition-key">Transition uncertainty</span>' : ""}<span id="day-threshold-key" class="threshold-key" hidden>6 kW threshold</span></div>
-      <p class="note">Gaps are unknown, not zero. Incomplete bucket means are not drawn. ${this.data!.exclude_ev ? "The dashed grid peak reference uses the same buckets but can have different supported periods." : "Peaks are sampled grid import, not continuous household load."}</p></section>`;
+      <p class="note">Zero EV power is hidden. Gaps are unknown, not zero; incomplete bucket means are not drawn. ${this.data!.exclude_ev ? "The dashed grid peak reference uses the same buckets but can have different supported periods." : "Peaks are sampled grid import, not continuous household load."}</p></section>`;
   }
   private demand(): string {
     const data = this.data!, summary = this.summary(), threshold = summary.thresholds[0];

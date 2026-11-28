@@ -3,13 +3,20 @@ import { expect, test } from "@playwright/test";
 test.use({ baseURL: "http://127.0.0.1:8766" });
 
 test("FoxESS settings redact the key and show sampled battery data", async ({ page }) => {
-  await page.route("**/api/battery", async route => {
+  let plotted: { from: number; to: number; at: number } | undefined;
+  await page.route(/\/api\/battery(?:\?.*)?$/, async route => {
+    const config = await (await page.request.get("/api/config")).json();
+    const query = new URL(route.request().url()).searchParams;
+    const from = Date.parse(query.get("from")!), to = Date.parse(query.get("to")!);
+    const at = Math.floor(from + (to - from) * 0.4) + 173;
+    plotted = { from, to, at };
+    const sample = { read_at: new Date(at).toISOString(), soc_pct: 55, charge_w: 1250,
+      discharge_w: 0, export_w: null, import_w: 1250 };
     await route.fulfill({ json: {
+      enabled: true, config_revision: config.revision,
       health: { state: "running", error_code: null, reported_at: "2026-01-01T10:00:00Z" },
-      readings: [
-        { read_at: "2026-01-01T10:00:00Z", soc_pct: 55, charge_w: 1250,
-          discharge_w: 0, export_w: null, import_w: 1250 },
-      ],
+      from: query.get("from"), to: query.get("to"), retained_from: "2020-01-01T00:00:00Z",
+      truncated: false, latest: sample, readings: [sample], recovery: null,
     } });
   });
   await page.goto("/");
@@ -26,6 +33,107 @@ test("FoxESS settings redact the key and show sampled battery data", async ({ pa
   await expect(page.locator("#battery-soc")).toHaveText("55 %");
   await expect(page.locator("#battery-charge")).toHaveText("1,250 W");
   await expect(page.locator("#battery-export")).toHaveText("Unavailable");
-  await page.getByText("Recent battery samples").click();
+  await page.getByText("Battery samples in selected window").click();
   await expect(page.locator("#battery-readings tr")).toHaveCount(1);
+  const checkOverlay = async (target: string) => {
+    const legend = page.locator(`${target} .u-legend`);
+    const soc = legend.locator("tr").filter({ hasText: "Battery state of charge (%)" });
+    await expect(soc).toBeVisible();
+    const overlay = page.locator(`${target} .u-over`);
+    await overlay.scrollIntoViewIfNeeded();
+    const box = (await overlay.boundingBox())!;
+    const { from, to, at } = plotted!;
+    await page.mouse.move(box.x + box.width * (at - from) / (to - from), box.y + box.height / 2);
+    for (const [label, value] of [["Battery charging (W)", "1,250"],
+      ["Battery discharging (W)", "0"], ["Battery state of charge (%)", "55"]]) {
+      await expect(legend.locator("tr").filter({ hasText: label }).locator(".u-value")).toHaveText(value);
+    }
+  };
+  await checkOverlay("#chart");
+  await page.locator("#days a").first().click();
+  await checkOverlay("#day-chart");
+});
+
+test("battery recovery uses the selected window without starting meter recovery", async ({ page }) => {
+  const auth = await (await page.request.get("/api/auth/session")).json();
+  const initial = await (await page.request.get("/api/config")).json();
+  const configured = await page.request.post("/api/config", {
+    headers: { Origin: "http://127.0.0.1:8766", "X-CSRF-Token": auth.csrf_token },
+    data: { expected_revision: initial.revision, foxess_serial: "H1-TEST",
+      foxess_api_key: "synthetic-secret", foxess_enabled: true, polling_enabled: false },
+  });
+  expect(configured.ok()).toBeTruthy();
+  const config = await configured.json();
+  const latest = { read_at: new Date(Date.now() - 600000).toISOString(), soc_pct: 80,
+    charge_w: 0, discharge_w: 500, export_w: 0, import_w: 0 };
+  const historical = { read_at: new Date(Date.now() - 2 * 86400000).toISOString(), soc_pct: 25,
+    charge_w: 1000, discharge_w: null, export_w: null, import_w: 1200 };
+  type State = { state: "pending" | "complete"; from: string; cursor: string; to: string;
+    samples_received: number; empty_windows: number; expired: boolean; error_code: null;
+    retry_at: null; last_attempt_at: null; worker_error: null };
+  let state: State | null = null;
+  let requested: { from: string; to: string; expected_revision: number } | null = null;
+  let meterRequests = 0;
+  let failBatteryRead = false;
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/recovery" && request.method() === "POST") meterRequests++;
+  });
+  await page.route(/\/api\/battery(?:\?.*)?$/, async route => {
+    if (failBatteryRead) {
+      await route.fulfill({ status: 422, json: { detail: "Battery range is unavailable" } });
+      return;
+    }
+    const query = new URL(route.request().url()).searchParams;
+    await route.fulfill({ json: {
+      enabled: true, config_revision: config.revision,
+      health: { state: "running", error_code: null, reported_at: latest.read_at },
+      from: query.get("from"), to: query.get("to"), retained_from: "2020-01-01T00:00:00Z",
+      truncated: false, latest, readings: state?.state === "complete" ? [historical] : [],
+      recovery: state,
+    } });
+  });
+  await page.route("**/api/battery/recovery", async route => {
+    if (route.request().method() === "POST") {
+      requested = route.request().postDataJSON();
+      if (!requested) throw new Error("Missing recovery request");
+      state = { state: "pending", from: requested.from, cursor: requested.from, to: requested.to,
+        samples_received: 0, empty_windows: 0, expired: false, error_code: null, retry_at: null,
+        last_attempt_at: null, worker_error: null };
+      await route.fulfill({ status: 202, json: state });
+    } else {
+      if (!state) throw new Error("Recovery was not requested");
+      state = { ...state, state: "complete", cursor: state.to, samples_received: 1 };
+      await route.fulfill({ json: { enabled: true, config_revision: config.revision, recovery: state } });
+    }
+  });
+  await page.goto("/");
+  const local = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+  const base = new Date(); base.setSeconds(17, 0);
+  const from = local(new Date(base.getTime() - 3 * 86400000));
+  const to = local(new Date(base.getTime() - 86400000));
+  await page.getByLabel("From (browser local time)").fill(from);
+  await page.getByLabel("To (browser local time)").fill(to);
+  await page.getByRole("button", { name: "Apply custom range" }).click();
+  await expect(page.locator("#battery-history-note")).toContainText("0 samples");
+  await expect(page.locator("#chart .u-legend")).not.toContainText("Battery state of charge (%)");
+  await expect(page.getByRole("button", { name: "Recover missing readings" })).toBeDisabled();
+  await page.getByRole("button", { name: "Recover battery history" }).click();
+  await expect(page.locator("#battery-recovery-status")).toContainText("queued or running");
+  await expect(page.locator("#battery-recovery-status")).toContainText("pass finished", { timeout: 10000 });
+  await expect(page.locator("#battery-recovery-status")).toContainText("Missing measurements may remain");
+  await expect(page.locator("#battery-history-note")).toContainText("1 sample");
+  await expect(page.locator("#chart .u-legend")).toContainText("Battery state of charge (%)");
+  await expect(page.locator("#chart .u-legend")).not.toContainText("Battery discharging (W)");
+  await expect(page.locator("#battery-soc")).toHaveText("80 %");
+  await page.getByText("Battery samples in selected window").click();
+  await expect(page.locator("#battery-readings")).toContainText("25 %");
+  expect(requested).toEqual({ from: new Date(from).toISOString(), to: new Date(to).toISOString(),
+    expected_revision: config.revision });
+  expect(meterRequests).toBe(0);
+  failBatteryRead = true;
+  await page.locator("#battery-refresh").click();
+  await expect(page.locator("#battery-history-note")).toContainText("unavailable");
+  await expect(page.locator("#battery-readings tr")).toHaveCount(0);
+  await expect(page.locator("#battery-soc")).toHaveText("Unavailable");
+  await expect(page.locator("#chart .u-legend")).not.toContainText("Battery state of charge (%)");
 });

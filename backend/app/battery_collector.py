@@ -47,9 +47,12 @@ class BatteryCollector:
                 raise Conflict("Settings changed during FoxESS collection")
             await conn.execute(
                 "INSERT INTO battery_readings VALUES(?,?,?,?,?,?,?) "
-                "ON CONFLICT(serial,at_us) DO UPDATE SET soc_pct=excluded.soc_pct,"
-                "charge_w=excluded.charge_w,discharge_w=excluded.discharge_w,"
-                "export_w=excluded.export_w,import_w=excluded.import_w",
+                "ON CONFLICT(serial,at_us) DO UPDATE SET "
+                "soc_pct=COALESCE(excluded.soc_pct,battery_readings.soc_pct),"
+                "charge_w=COALESCE(excluded.charge_w,battery_readings.charge_w),"
+                "discharge_w=COALESCE(excluded.discharge_w,battery_readings.discharge_w),"
+                "export_w=COALESCE(excluded.export_w,battery_readings.export_w),"
+                "import_w=COALESCE(excluded.import_w,battery_readings.import_w)",
                 (config["foxess_serial"], *astuple(reading)),
             )
         self.health.update(
@@ -81,7 +84,9 @@ class BatteryCollector:
                 except FoxESSError as exc:
                     failures = min(failures + 1, 6)
                     delay = (
-                        min(3600, INTERVAL_SECONDS * 2 ** (failures - 1)) if exc.retryable else 0
+                        max(exc.delay, min(3600, INTERVAL_SECONDS * 2 ** (failures - 1)))
+                        if exc.retryable
+                        else 0
                     )
                     self.health.update(
                         state="backoff" if exc.retryable else "configuration_error",

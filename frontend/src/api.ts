@@ -24,6 +24,22 @@ export interface TariffStatus {
 export interface RecoveryStatus {
   device_id: string; from: string; to: string; state: "pending";
 }
+export interface BatteryReading {
+  read_at: string; soc_pct: number | null; charge_w: number | null;
+  discharge_w: number | null; export_w: number | null; import_w: number | null;
+}
+export interface BatteryRecovery {
+  state: "pending" | "paused" | "complete"; from: string; cursor: string; to: string;
+  samples_received: number; empty_windows: number; expired: boolean;
+  error_code: string | null; retry_at: string | null; last_attempt_at: string | null;
+  worker_error: string | null;
+}
+export interface BatteryData {
+  enabled: boolean; config_revision: number;
+  health: { state: string; error_code: string | null; reported_at: string | null };
+  from: string; to: string; retained_from: string; truncated: boolean;
+  latest: BatteryReading | null; readings: BatteryReading[]; recovery: BatteryRecovery | null;
+}
 export interface ChargerStatus {
   status: "unplugged" | "plugged_in" | "charging" | "paused" | "finished" | "pending_approval" | null;
   windows: { start: string; end: string }[] | null;
