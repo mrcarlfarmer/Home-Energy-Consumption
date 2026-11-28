@@ -42,6 +42,11 @@ upgrading; older application versions reject schema 12 and require a compatible
 backup for rollback. Battery samples expire after the configured raw retention
 period; no long-term battery rollup is yet available.
 
+Schema 13 adds persistent FoxESS battery-history recovery progress. Back up
+before upgrading; older application versions reject schema 13 and require a
+compatible backup for rollback. Recovery cannot reinsert samples outside raw
+retention, including samples that expire while a request is in flight.
+
 ## Prepare a new bounded filesystem on the Pi
 
 Take a consistent backup first, then stop the old container. These commands run on

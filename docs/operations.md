@@ -17,6 +17,13 @@ chunks and requests the remaining range through the same shared rate governor as
 the daily job does not make additional or faster upstream requests.
 See [storage management](storage-management.md) for pause/recovery semantics.
 
+FoxESS battery history uses a separate, persistent recovery cursor and requests
+at most 24 hours per call. Live FoxESS polling continues, with requests sharing
+the same rate governor. Transient errors retain the cursor and retry with
+backoff; permanent errors pause that battery recovery until it is requested
+again. The dashboard reports empty windows and retention clipping, but FoxESS
+may also omit individual samples or variables within a returned window.
+
 The **Collection history** page records meter collection and recovery events and
 application warnings/errors from this version onward. It keeps at most 10,000
 events for 30 days, omits exception details and credentials, and reports events

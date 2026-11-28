@@ -1,4 +1,4 @@
-import { api, ApiError, authenticationRequired, Config, DailyPeaks, Device, History, RecoveryStatus, session, Snapshot, StorageStatus, Summary, TariffStatus } from "./api";
+import { api, ApiError, authenticationRequired, BatteryData, BatteryRecovery, Config, DailyPeaks, Device, History, RecoveryStatus, session, Snapshot, StorageStatus, Summary, TariffStatus } from "./api";
 import { DemandChart } from "./charts";
 import { DailyPage, dayLink } from "./daily";
 import "./styles.css";
@@ -24,6 +24,12 @@ let recoveryPending = false;
 let recoveryHealth: Snapshot["health"] | undefined;
 let recoveryConnected = false;
 let recoveryRequestError = "";
+let batteryRecovery: BatteryRecovery | null = null;
+let batteryRecoveryBusy = false;
+let batteryStatusReady = false;
+let batteryRequestError = "";
+let batteryRequestId = 0;
+let batteryPollTimer: number | undefined;
 let viewRange = { from: new Date(), to: new Date() };
 let followLatest = true;
 let autoRefresh = true;
@@ -222,6 +228,9 @@ function cleanup(): void {
   generation++;
   recoveryRange = undefined; recoveryBusy = false; recoveryPending = false;
   recoveryHealth = undefined; recoveryConnected = false; recoveryRequestError = "";
+  batteryRecovery = null; batteryRecoveryBusy = false; batteryStatusReady = false;
+  batteryRequestError = ""; batteryRequestId++;
+  window.clearTimeout(batteryPollTimer); batteryPollTimer = undefined;
   window.onhashchange = null;
   stream?.close(); stream = undefined;
   chart?.destroy(); chart = undefined;
@@ -315,23 +324,112 @@ function fillSettings(): void {
   evToggle.disabled = !config.home_assistant_url || !config.home_assistant_entity;
   if (evToggle.disabled) evToggle.checked = false;
 }
+function showBatteryRecovery(): void {
+  element("battery-recovery-controls").hidden = !config.foxess_enabled;
+  const button = element<HTMLButtonElement>("recover-battery");
+  button.disabled = !config.foxess_enabled || !batteryStatusReady || batteryRecoveryBusy
+    || batteryRecovery?.state === "pending";
+  button.setAttribute("aria-busy", String(batteryRecoveryBusy || batteryRecovery?.state === "pending"));
+  const state = batteryRecovery;
+  const details = state ? [
+    `Checked through ${new Date(state.cursor).toLocaleString()} of ${new Date(state.to).toLocaleString()}.`,
+    `${number(state.samples_received, 0)} sample records returned; ${number(state.empty_windows, 0)} empty windows.`,
+    state.expired ? "Some of the requested period fell outside raw retention." : "",
+    state.worker_error ? `Storage problem: ${state.worker_error.replaceAll("_", " ")}.` : "",
+  ] : [];
+  let message = "";
+  if (batteryRecoveryBusy) {
+    message = "Requesting battery history...";
+  } else if (state?.state === "pending") {
+    message = state.error_code
+      ? `Battery recovery is waiting after ${state.error_code.replaceAll("_", " ")}.${state.retry_at ? ` Retry after ${new Date(state.retry_at).toLocaleString()}.` : ""}`
+      : "Battery recovery is queued or running; live collection continues.";
+  } else if (state?.state === "paused") {
+    message = `Battery recovery paused: ${(state.error_code ?? "unknown error").replaceAll("_", " ")}. Correct settings and request recovery again.`;
+  } else if (state?.state === "complete") {
+    message = "Battery history pass finished. Missing measurements may remain; FoxESS availability is not guaranteed.";
+  }
+  text("battery-recovery-status", [batteryRequestError, message, ...details].filter(Boolean).join(" "));
+}
+
+function scheduleBatteryRecovery(): void {
+  window.clearTimeout(batteryPollTimer);
+  batteryPollTimer = batteryRecovery?.state === "pending"
+    ? window.setTimeout(() => { void refreshBatteryRecovery(); }, 5000)
+    : undefined;
+}
+
+function clearBatteryDisplay(): void {
+  chart?.setBattery();
+  for (const id of ["battery-soc", "battery-charge", "battery-discharge", "battery-export"]) text(id, "Unavailable");
+  text("battery-history-note", "Battery samples for the selected window are unavailable.");
+  element<HTMLTableSectionElement>("battery-readings").replaceChildren();
+}
+
+function batteryConfigMatches(revision: number): boolean {
+  if (revision === config.revision) return true;
+  batteryRecovery = null; batteryStatusReady = false;
+  batteryRequestError = "Settings changed in another session. Reload the page before using battery history.";
+  text("battery-health", batteryRequestError);
+  clearBatteryDisplay();
+  showBatteryRecovery();
+  return false;
+}
+
+async function refreshBatteryRecovery(): Promise<void> {
+  const current = generation, request = ++batteryRequestId, revision = config.revision;
+  try {
+    const data = await api<{ enabled: boolean; config_revision: number; recovery: BatteryRecovery | null }>("/api/battery/recovery");
+    if (current !== generation || request !== batteryRequestId) return;
+    if (revision !== config.revision) { await loadBattery(); return; }
+    if (!batteryConfigMatches(data.config_revision)) return;
+    const finished = batteryRecovery?.state === "pending" && data.recovery?.state === "complete";
+    batteryRecovery = data.recovery; batteryStatusReady = true; batteryRequestError = "";
+    showBatteryRecovery();
+    if (finished) { await loadBattery(); return; }
+  } catch (error) {
+    if (current !== generation || request !== batteryRequestId) return;
+    if (error instanceof ApiError && error.status === 401) { showError(error); return; }
+    batteryStatusReady = false;
+    batteryRequestError = `Battery recovery status unavailable: ${error instanceof Error ? error.message : "Request failed"}.`;
+    showBatteryRecovery();
+  }
+  scheduleBatteryRecovery();
+}
+
 async function loadBattery(): Promise<void> {
+  const current = generation, request = ++batteryRequestId, revision = config.revision;
+  window.clearTimeout(batteryPollTimer); batteryPollTimer = undefined;
   const section = element("battery-status");
   section.hidden = !config.foxess_enabled;
-  if (!config.foxess_enabled) return;
+  if (!config.foxess_enabled) {
+    chart?.setBattery();
+    batteryRecovery = null; batteryStatusReady = false; batteryRequestError = "";
+    showBatteryRecovery();
+    return;
+  }
   try {
-    const data = await api<{
-      health: { state: string; error_code: string | null; reported_at: string | null };
-      readings: { read_at: string; soc_pct: number | null; charge_w: number | null; discharge_w: number | null; export_w: number | null; import_w: number | null }[];
-    }>("/api/battery");
-    const latest = data.readings.at(-1);
+    const query = new URLSearchParams({ from: viewRange.from.toISOString(), to: viewRange.to.toISOString() });
+    const data = await api<BatteryData>(`/api/battery?${query}`);
+    if (current !== generation || request !== batteryRequestId) return;
+    if (revision !== config.revision) { await loadBattery(); return; }
+    if (!batteryConfigMatches(data.config_revision)) return;
+    batteryRecovery = data.recovery; batteryStatusReady = true; batteryRequestError = "";
+    chart?.setBattery(data.enabled ? data : undefined);
+    showBatteryRecovery();
+    const latest = data.latest;
     text("battery-health", `FoxESS: ${data.health.state}${data.health.error_code ? ` (${data.health.error_code})` : ""}. Latest sample: ${latest ? new Date(latest.read_at).toLocaleString() : "unavailable"}.`);
     const format = (value: number | null | undefined, unit: string): string => value == null ? "Unavailable" : `${number(value)} ${unit}`;
     text("battery-soc", format(latest?.soc_pct, "%"));
     text("battery-charge", format(latest?.charge_w, "W"));
     text("battery-discharge", format(latest?.discharge_w, "W"));
     text("battery-export", format(latest?.export_w, "W"));
-    text("battery-history-note", `${data.readings.length} samples in the last 24 hours (up to 5,000 shown). Measurements are sampled, may be delayed, and are not settled export or payback.`);
+    text("battery-history-note", [
+      `${number(data.readings.length, 0)} ${data.readings.length === 1 ? "sample" : "samples"} in the selected window: ${new Date(data.from).toLocaleString()} to ${new Date(data.to).toLocaleString()}.`,
+      data.truncated ? "Only the newest 5,000 samples are shown; select a shorter window." : "",
+      Date.parse(data.from) < Date.parse(data.retained_from) ? `Raw battery retention begins ${new Date(data.retained_from).toLocaleString()}.` : "",
+      "Measurements may be delayed or missing and are not settled export or payback.",
+    ].filter(Boolean).join(" "));
     const body = element<HTMLTableSectionElement>("battery-readings");
     body.replaceChildren();
     for (const reading of [...data.readings].reverse()) {
@@ -339,12 +437,19 @@ async function loadBattery(): Promise<void> {
       for (const value of [
         new Date(reading.read_at).toLocaleString(), format(reading.soc_pct, "%"),
         format(reading.charge_w, "W"), format(reading.discharge_w, "W"),
-        format(reading.export_w, "W"),
+        format(reading.export_w, "W"), format(reading.import_w, "W"),
       ]) row.insertCell().textContent = value;
     }
   } catch (error) {
+    if (current !== generation || request !== batteryRequestId) return;
+    if (error instanceof ApiError && error.status === 401) { showError(error); return; }
+    batteryStatusReady = false;
     text("battery-health", error instanceof Error ? error.message : "Battery data could not be loaded.");
+    clearBatteryDisplay();
+    batteryRequestError = `Battery data unavailable: ${error instanceof Error ? error.message : "Request failed"}.`;
+    showBatteryRecovery();
   }
+  scheduleBatteryRecovery();
 }
 function draft(): Record<string, unknown> {
   const data: Record<string, unknown> = {
@@ -365,6 +470,7 @@ function setWindow(from: Date, to: Date): void {
   element<HTMLButtonElement>("next-window").disabled =
     to.getTime() + (to.getTime() - from.getTime()) > Date.now();
   text("window-mode", followLatest ? "Latest window" : "Fixed window");
+  void loadBattery();
 }
 function setRange(minutes: number): void {
   selectedMinutes = minutes;
@@ -529,9 +635,12 @@ async function refresh(automatic = false, attempt = 0): Promise<void> {
       ].filter(Boolean).join(" ");
     }
     text("off-peak-status", tariffNote);
-    text("ev-chart-status", history.series.mean_ev_w.some(value => value !== null)
-      ? "EV charging shows recorded Home Assistant mean power in both analysis views. Incomplete EV buckets are gaps, not zero."
-      : "EV charging line unavailable for this meter/window. Configure Home Assistant for the active meter and select retained EV history.");
+    text("ev-chart-status", history.series.mean_ev_w.some((value, i) =>
+      value !== null && value !== 0 && history.series.ev_coverage_pct[i] === 100)
+      ? "EV charging shows recorded Home Assistant mean power in both analysis views. Zero power is hidden; incomplete EV buckets are gaps, not zero."
+      : history.series.mean_ev_w.some(value => value !== null)
+        ? "No non-zero EV power is available in fully covered buckets for this window. Zero power is hidden; incomplete EV buckets are gaps."
+        : "EV charging line unavailable for this meter/window. Configure Home Assistant for the active meter and select retained EV history.");
     showCharging(tariff);
     chart?.update(history, rates, tariff?.charging, tariff?.unresolved);
     overviewLoaded = true;
@@ -782,7 +891,7 @@ async function renderDashboard(): Promise<void> {
     <p id="battery-health" role="status"></p><p>State of charge: <strong id="battery-soc">Unavailable</strong><br>
     Charging: <strong id="battery-charge">Unavailable</strong><br>Discharging: <strong id="battery-discharge">Unavailable</strong><br>
     Inverter-reported export: <strong id="battery-export">Unavailable</strong></p><p id="battery-history-note" class="note"></p>
-    <details><summary>Recent battery samples</summary><div class="table-scroll"><table><thead><tr><th scope="col">Time</th><th scope="col">State of charge</th><th scope="col">Charge power</th><th scope="col">Discharge power</th><th scope="col">Inverter export power</th></tr></thead><tbody id="battery-readings"></tbody></table></div></details></section>
+    <details><summary>Battery samples in selected window</summary><div class="table-scroll"><table><thead><tr><th scope="col">Time</th><th scope="col">State of charge</th><th scope="col">Charge power</th><th scope="col">Discharge power</th><th scope="col">Inverter export power</th><th scope="col">Inverter import power</th></tr></thead><tbody id="battery-readings"></tbody></table></div></details></section>
     <section id="ev-status" class="ev-status ev-panel" aria-labelledby="ev-status-title" hidden>
       <div class="ev-observed"><div class="section-kicker"><h2 id="ev-status-title">EV charger</h2><span class="ev-kicker-tag">02 / Observed</span></div><div class="ev-badges" role="status"><span id="ev-plug"></span><span id="ev-charging"></span></div></div>
       <div class="ev-planned"><div class="section-kicker"><h3>Planned charging windows</h3><span class="planned-tag">Planned &mdash; Not Observed History</span></div><p id="ev-plan-note" class="note"></p><ul id="ev-windows"></ul></div>
@@ -816,6 +925,10 @@ async function renderDashboard(): Promise<void> {
     <div id="recovery-feedback" class="recovery-feedback" role="status" aria-live="polite" aria-atomic="true" hidden>
     <div class="recovery-heading"><span id="recovery-spinner" class="recovery-spinner" aria-hidden="true" hidden></span><strong id="recovery-state"></strong></div>
     <p id="recovery-status" class="note"></p></div>
+    <div id="battery-recovery-controls" hidden>
+    <button id="recover-battery" class="secondary" type="button" aria-describedby="battery-recovery-help battery-recovery-status" disabled>Recover battery history</button>
+    <p id="battery-recovery-help" class="note">Requests available FoxESS samples for the selected window (within raw retention and at most 31 days), independently of Octopus recovery. The newest three minutes are excluded. History may be incomplete and shares the FoxESS API allowance.</p>
+    <p id="battery-recovery-status" class="note" role="status" aria-live="polite"></p></div>
     <div id="chart" aria-label="Demand history chart"></div>
     <div class="chart-indicators" aria-label="Visible chart indicators"><span id="off-peak-key" class="off-peak-key" hidden>Household off-peak slot</span><span id="bonus-key" class="bonus-key" hidden>Estimated EV bonus slot</span><span id="charging-key" class="charging-key" hidden>Observed EV charging</span><span id="unresolved-key" class="unresolved-key" hidden>Unresolved rate</span><span id="threshold-key" class="threshold-key" hidden>6 kW threshold</span></div>
     <p id="off-peak-status" class="note"></p>
@@ -863,7 +976,6 @@ async function renderDashboard(): Promise<void> {
   fillSettings(); setRange(1440); fillAutoRefresh();
   bindThemeToggle();
   void loadTariff();
-  void loadBattery();
   element("battery-refresh").onclick = () => { void loadBattery(); };
   dailyPage = new DailyPage(element("daily-page"), () => config, showError);
   element("diagnostics-refresh").onclick = () => { void loadDiagnostics(); };
@@ -894,6 +1006,7 @@ async function renderDashboard(): Promise<void> {
   element("next-window").onclick = () => shiftWindow(1);
   element("refresh-graph").onclick = () => {
     if (followLatest && selectedMinutes) setRange(selectedMinutes);
+    else void loadBattery();
     clearMessage(); void refresh();
   };
   element<HTMLInputElement>("graph-auto-refresh").onchange = () => {
@@ -934,6 +1047,30 @@ async function renderDashboard(): Promise<void> {
       }
     } finally {
       if (current === generation) { recoveryBusy = false; fillRecovery(); }
+    }
+  };
+  element<HTMLButtonElement>("recover-battery").onclick = async () => {
+    const current = generation;
+    batteryRecoveryBusy = true; batteryRequestError = ""; showBatteryRecovery();
+    window.clearTimeout(batteryPollTimer); batteryPollTimer = undefined;
+    try {
+      const queued = await api<BatteryRecovery>("/api/battery/recovery", {
+        from: viewRange.from.toISOString(), to: viewRange.to.toISOString(),
+        expected_revision: config.revision,
+      });
+      if (current !== generation) return;
+      batteryRecovery = queued;
+      batteryStatusReady = true;
+      showBatteryRecovery();
+      await loadBattery();
+    } catch (error) {
+      if (current !== generation) return;
+      if (error instanceof ApiError && error.status === 401) { showError(error); return; }
+      batteryRequestError = `Battery recovery request failed: ${error instanceof Error ? error.message : "Request failed"}.`;
+      showBatteryRecovery();
+      scheduleBatteryRecovery();
+    } finally {
+      if (current === generation) { batteryRecoveryBusy = false; showBatteryRecovery(); }
     }
   };
   element<HTMLButtonElement>("toggle-polling").onclick = () => {

@@ -26,6 +26,9 @@
   --chart-peak: #111315;
   --chart-area: rgba(17, 19, 21, 0.05);
   --chart-ev: #d97706;
+  --chart-battery-charge: #7c3aed;
+  --chart-battery-discharge: #be185d;
+  --chart-battery-soc: #0369a1;
   --chart-off-peak: rgba(15, 118, 110, 0.12);
   --chart-bonus: rgba(29, 78, 216, 0.09);
   --chart-charging: #0284c7;
@@ -70,6 +73,9 @@
   --chart-peak: #f3f5f8;
   --chart-area: rgba(243, 245, 248, 0.07);
   --chart-ev: #fbbf24;
+  --chart-battery-charge: #c4b5fd;
+  --chart-battery-discharge: #f9a8d4;
+  --chart-battery-soc: #7dd3fc;
   --chart-off-peak: rgba(45, 212, 191, 0.14);
   --chart-bonus: rgba(96, 165, 250, 0.15);
   --chart-charging: #38bdf8;

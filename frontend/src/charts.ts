@@ -1,6 +1,10 @@
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
-import type { History, TariffStatus } from "./api";
+import type { BatteryData, History, TariffStatus } from "./api";
+
+type BatteryHistory = Pick<BatteryData, "from" | "to" | "readings">;
+// Allow jitter around the five-minute FoxESS polling interval without bridging long gaps.
+const batteryGapSeconds = 15 * 60;
 
 export interface ChartIndicators {
   offPeak: boolean; bonus: boolean; charging: boolean; unresolved: boolean; threshold: boolean;
@@ -16,6 +20,7 @@ export class DemandChart {
   private plot?: uPlot;
   private observer: ResizeObserver;
   private lastArgs?: [History, TariffStatus["rates"], TariffStatus["charging"], TariffStatus["unresolved"], ChartContext];
+  private battery?: BatteryHistory;
   private suppressingScale = false;
   constructor(
     private target: HTMLElement,
@@ -27,6 +32,17 @@ export class DemandChart {
     }));
     this.observer.observe(target);
   }
+  private matchingBattery(history: History): BatteryHistory | undefined {
+    const battery = this.battery;
+    return battery && Date.parse(battery.from) === Date.parse(history.from)
+      && Date.parse(battery.to) === Date.parse(history.to) ? battery : undefined;
+  }
+  setBattery(data?: BatteryHistory): void {
+    const history = this.lastArgs?.[0];
+    const previous = history && this.matchingBattery(history);
+    this.battery = data;
+    if (history && (previous?.readings.length || this.matchingBattery(history)?.readings.length)) this.redraw();
+  }
   update(
     history: History, rates: TariffStatus["rates"],
     charging: TariffStatus["charging"] = [], unresolved: TariffStatus["unresolved"] = [],
@@ -35,11 +51,54 @@ export class DemandChart {
     this.lastArgs = [history, rates, charging, unresolved, context];
     this.plot?.destroy();
     const s = history.series;
-    // Incomplete EV bucket means are not drawn as a fully supported continuous curve.
-    const evMeans = s.mean_ev_w.map((value, i) => s.ev_coverage_pct[i] === 100 ? value : null);
-    const hasEV = s.mean_ev_w.some(value => value !== null);
+    // Hide zero power without treating incomplete buckets as supported readings.
+    const evMeans = s.mean_ev_w.map((value, i) =>
+      s.ev_coverage_pct[i] === 100 && value !== 0 ? value : null);
+    const hasEV = evMeans.some(value => value !== null);
     const theme = getComputedStyle(this.target);
     const color = (token: string): string => theme.getPropertyValue(token).trim();
+    const series: uPlot.Series[] = [
+      { label: "Bucket end", ...(context.timezone ? { value: (_plot: uPlot, value: number) =>
+        value == null ? "--" : new Date(value * 1000).toLocaleString(undefined, { timeZone: context.timezone, timeZoneName: "short" }) } : {}) },
+      { label: "Sampled peak (W)", stroke: color("--chart-peak"), fill: color("--chart-area") || undefined, width: 1.75, spanGaps: false },
+      ...(hasEV ? [{ label: "EV charging (W)", stroke: color("--chart-ev"), width: 2, spanGaps: false, points: { show: true, size: 3 } }] : []),
+      ...(context.grid ? [{ label: "Grid peak reference (W)", stroke: color("--muted"), width: 1, dash: [4, 4], spanGaps: false }] : []),
+    ];
+    let data: uPlot.AlignedData = [s.bucket_end_epoch_s, s.sampled_peak_w,
+      ...(hasEV ? [evMeans] : []),
+      ...(context.grid ? [context.grid.series.sampled_peak_w] : [])];
+    const battery = this.matchingBattery(history);
+    const samples = battery?.readings ?? [];
+    const batteryTimes: number[] = [];
+    const charge: (number | null)[] = [], discharge: (number | null)[] = [], soc: (number | null)[] = [];
+    for (const sample of samples) {
+      const time = Date.parse(sample.read_at) / 1000;
+      const previous = batteryTimes.at(-1);
+      if (previous !== undefined && time - previous > batteryGapSeconds) {
+        batteryTimes.push((previous + time) / 2);
+        charge.push(null); discharge.push(null); soc.push(null);
+      }
+      batteryTimes.push(time);
+      charge.push(sample.charge_w); discharge.push(sample.discharge_w); soc.push(sample.soc_pct);
+    }
+    const batteryData: uPlot.AlignedData = [batteryTimes];
+    const hasSoC = soc.some(value => value !== null);
+    const hasBatteryPower = charge.some(value => value !== null) || discharge.some(value => value !== null);
+    for (const { values, label, token, scale, dash } of [
+      { values: charge, label: "Battery charging (W)", token: "--chart-battery-charge" },
+      { values: discharge, label: "Battery discharging (W)", token: "--chart-battery-discharge" },
+      { values: soc, label: "Battery state of charge (%)", token: "--chart-battery-soc", scale: "soc", dash: [4, 3] },
+    ]) {
+      if (!values.some(value => value !== null)) continue;
+      series.push({ label, scale, dash, stroke: color(token), width: 1.5, spanGaps: false,
+        points: { show: true, size: 3 } });
+      batteryData.push(values);
+    }
+    if (batteryData.length > 1) {
+      series[0].label = "Time";
+      // Other series' timestamps are undefined, not explicit gaps in this series.
+      data = uPlot.join([data, batteryData]);
+    }
     const seconds = (intervals: { from: string; to: string }[]): number[][] => intervals.map(interval => [
       new Date(interval.from).getTime() / 1000, new Date(interval.to).getTime() / 1000,
     ]);
@@ -111,7 +170,10 @@ export class DemandChart {
     this.plot = new uPlot({
       width: Math.max(1, this.target.clientWidth), height: 340,
       cursor: { drag: { x: true, y: false } },
-      scales: { x: { min: new Date(history.from).getTime() / 1000, max: new Date(history.to).getTime() / 1000 } },
+      scales: {
+        x: { min: new Date(history.from).getTime() / 1000, max: new Date(history.to).getTime() / 1000 },
+        ...(hasSoC ? { soc: { range: [0, 100] as [number, number] } } : {}),
+      },
       hooks: {
         drawClear: [shadeOffPeak], draw: [drawThreshold],
         setScale: [(plot, key) => {
@@ -126,25 +188,20 @@ export class DemandChart {
           });
         }],
       },
-      series: [
-        { label: "Bucket end", ...(context.timezone ? { value: (_plot: uPlot, value: number) =>
-          value == null ? "--" : new Date(value * 1000).toLocaleString(undefined, { timeZone: context.timezone, timeZoneName: "short" }) } : {}) },
-        { label: "Sampled peak (W)", stroke: color("--chart-peak"), fill: color("--chart-area") || undefined, width: 1.75, spanGaps: false },
-        ...(hasEV ? [{ label: "EV charging (W)", stroke: color("--chart-ev"), width: 2, spanGaps: false }] : []),
-        ...(context.grid ? [{ label: "Grid peak reference (W)", stroke: color("--muted"), width: 1, dash: [4, 4], spanGaps: false }] : []),
-      ],
+      series,
       axes: [
         { ...axis, ...(context.timezone ? { values: (_plot: uPlot, splits: number[]) =>
           splits.map(value => new Date(value * 1000).toLocaleTimeString(undefined, {
             timeZone: context.timezone, hour: "2-digit", minute: "2-digit", hour12: false,
           })) } : {}) },
-        { ...axis, label: history.method.power_basis === "nonnegative_grid_import_excluding_ev"
+        { ...axis, label: hasBatteryPower ? "Power (W)" : history.method.power_basis === "nonnegative_grid_import_excluding_ev"
           ? hasEV ? "Non-EV / EV power (W)" : "Non-EV grid import (W)"
           : hasEV ? "Grid / EV power (W)" : "Grid import (W)", size: 65 },
+        ...(hasSoC ? [{ ...axis, scale: "soc", side: 1 as const, size: 44,
+          stroke: color("--chart-battery-soc"), grid: { show: false },
+          values: (_plot: uPlot, splits: number[]) => splits.map(value => `${value}%`) }] : []),
       ],
-    }, [s.bucket_end_epoch_s, s.sampled_peak_w,
-      ...(hasEV ? [evMeans] : []),
-      ...(context.grid ? [context.grid.series.sampled_peak_w] : [])], this.target);
+    }, data, this.target);
   }
   focus(start: number, end: number): void {
     this.plot?.setScale("x", { min: start, max: end });
