@@ -25,6 +25,8 @@ SAFE_MESSAGES = {
     "Home Assistant history contains unavailable power intervals",
     "Home Assistant collection failed: code=%s",
     "Home Assistant storage failed",
+    "FoxESS collection failed: code=%s",
+    "FoxESS storage failed",
     "Rollup storage maintenance failed",
     "Tariff pricing refresh failed: code=%s",
     "Tariff pricing refresh paused by storage capacity",

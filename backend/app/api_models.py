@@ -25,6 +25,9 @@ class PublicConfig(BaseModel):
     has_home_assistant_token: bool
     tariff_pricing_enabled: bool
     ev_savings_from: str | None = None
+    foxess_serial: str | None
+    foxess_enabled: bool
+    has_foxess_api_key: bool
 
 
 class AuthState(BaseModel):

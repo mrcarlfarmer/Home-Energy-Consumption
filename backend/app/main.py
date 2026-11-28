@@ -36,9 +36,11 @@ from app.api_models import (
     TariffStatus,
 )
 from app.auth import COOKIE, SESSION_SECONDS, Auth, Session, hash_password
+from app.battery_collector import BatteryCollector
 from app.db.store import Conflict, Store, one
 from app.diagnostics import Diagnostics
 from app.ev_collector import EVCollector
+from app.foxess import FoxESS
 from app.home_assistant import HomeAssistant, HomeAssistantError
 from app.kraken import Kraken, KrakenError
 from app.models import (
@@ -161,6 +163,8 @@ def create_app(
     home_assistant = home_client or HomeAssistant()
     ev_collector = EVCollector(store, home_assistant, poller.publish)
     tariff_pricing = TariffPricing(store, kraken, poller.publish)
+    foxess = FoxESS()
+    battery_collector = BatteryCollector(store, foxess)
     poller.ev_health = ev_collector.health
     analysis_lock, test_lock = asyncio.Lock(), asyncio.Lock()
     next_test = 0.0
@@ -221,6 +225,7 @@ def create_app(
                         asyncio.create_task(ev_collector.run()),
                         asyncio.create_task(ev_collector.run_live()),
                         asyncio.create_task(tariff_pricing.run()),
+                        asyncio.create_task(battery_collector.run()),
                     ]
                 )
                 if settings.auth_required:
@@ -240,6 +245,7 @@ def create_app(
             await diagnostics.close_events()
             await kraken.close()
             await home_assistant.close()
+            await foxess.close()
             await store.close()
 
     app = FastAPI(
@@ -253,6 +259,7 @@ def create_app(
     app.state.store, app.state.poller, app.state.hub = store, poller, hub
     app.state.ev_collector = ev_collector
     app.state.tariff_pricing = tariff_pricing
+    app.state.battery_collector = battery_collector
     app.add_middleware(SecurityMiddleware, settings=settings)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.allowed_hosts))
 
@@ -361,7 +368,44 @@ def create_app(
         await poller.reconfigure()
         await ev_collector.reconfigure()
         await tariff_pricing.reconfigure()
+        battery_collector.reconfigure()
         return await store.public_config()
+
+    @app.get("/api/battery")
+    async def battery_data(session: SessionDep) -> dict[str, Any]:
+        config = await store.config()
+        serial = config["foxess_serial"]
+        rows: list[dict[str, Any]] = []
+        if serial:
+            async with store.read() as conn:
+                async with conn.execute(
+                    "SELECT at_us,soc_pct,charge_w,discharge_w,export_w,import_w "
+                    "FROM battery_readings WHERE serial=? AND at_us>=? "
+                    "ORDER BY at_us DESC LIMIT 5000",
+                    (serial, now_us() - 24 * 3600 * 1_000_000),
+                ) as cursor:
+                    rows = [
+                        {
+                            "read_at": iso(row["at_us"]),
+                            **{
+                                name: row[name]
+                                for name in (
+                                    "soc_pct",
+                                    "charge_w",
+                                    "discharge_w",
+                                    "export_w",
+                                    "import_w",
+                                )
+                            },
+                        }
+                        for row in await cursor.fetchall()
+                    ]
+                    rows.reverse()
+        return {
+            "enabled": bool(config["foxess_enabled"]),
+            "health": dict(battery_collector.health),
+            "readings": rows,
+        }
 
     @app.get("/api/tariff", response_model=TariffStatus)
     async def tariff_status(

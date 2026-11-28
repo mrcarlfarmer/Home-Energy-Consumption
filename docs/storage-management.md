@@ -37,6 +37,11 @@ other configured intervals unchanged, and resumes recovery paused specifically
 by `graphql_KT-GB-4039`. Back up before upgrading; older applications reject
 schema 11 and require a compatible backup for rollback.
 
+Schema 12 adds FoxESS settings and battery sample storage. Back up before
+upgrading; older application versions reject schema 12 and require a compatible
+backup for rollback. Battery samples expire after the configured raw retention
+period; no long-term battery rollup is yet available.
+
 ## Prepare a new bounded filesystem on the Pi
 
 Take a consistent backup first, then stop the old container. These commands run on

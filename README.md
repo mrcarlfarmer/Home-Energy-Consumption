@@ -11,12 +11,30 @@ A private Octopus Home Mini electricity dashboard for a Raspberry Pi running 64-
 - Optional Octopus household tariff pricing, with separate estimated costs for all energy while above 6 kW and only the excess.
 - Optional Intelligent Octopus Go bonus half-hours inferred from Ohme history under an explicit Prioritise Savings assumption.
 - Optional Ohme power history from Home Assistant, with a separate EV-excluded analysis view and joint-data coverage.
+- Optional read-only FoxESS Cloud battery samples, including state of charge and charge/discharge power.
 - Live Ohme plug and charging status, with current and upcoming charging windows when Ohme supplies a plan.
 - Settings for API-key replacement, account/meter discovery, connectivity testing and polling control; password-protected by default, with explicit password-free LAN access available.
 - Always-on collection, restart-safe gap recovery, bounded storage, 30-day raw / 396-day five-minute / ten-year daily history, and gap/coverage reporting with local-calendar/DST handling.
 - ARM64/AMD64 multi-stage builds, hash-locked dependencies and a 140 MiB container memory guardrail.
 
 **Measurement limitations:** this is sampled grid import, not necessarily total household demand when solar/batteries supply power. Missing telemetry is unknown, not zero. Results are estimates, not billing reconciliation, an inverter installation design or a G98/G99 compliance decision.
+
+## FoxESS battery samples
+
+In **Settings > FoxESS battery**, enter the inverter serial number and a FoxESS
+Cloud API management key, enable collection and save. The key stays in the private
+database and backups; HTTPS is recommended. The app reads the Open API every
+five minutes independently of Octopus collection. Other FoxESS applications
+share the vendor's daily request allowance.
+
+The overview shows the latest recorded state of charge, charging, discharging and
+inverter-reported export power, plus samples from the last 24 hours. Measurements
+are source-timestamped and may be delayed or unavailable; a stale sample does not
+become a new reading. Battery samples are retained for the configured raw
+retention period (normally 30 days). Earlier history is not currently recovered.
+Daily energy totals, supplier export settlement, Axle rewards and payback
+calculations are not yet implemented; inverter export power is not proof of
+settled export or payment.
 
 ## Run on a Raspberry Pi
 

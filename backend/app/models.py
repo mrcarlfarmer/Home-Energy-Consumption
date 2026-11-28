@@ -106,6 +106,23 @@ class ConfigUpdate(BaseModel):
     home_assistant_enabled: bool | None = None
     tariff_pricing_enabled: bool | None = None
     ev_savings_from: str | None = Field(default=None, max_length=10)
+    foxess_api_key: SecretStr | None = None
+    foxess_serial: str | None = Field(default=None, max_length=128)
+    foxess_enabled: bool | None = None
+
+    @field_validator("foxess_api_key")
+    @classmethod
+    def foxess_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not re.fullmatch(r"[!-~]{1,512}", value.get_secret_value()):
+            raise ValueError("Enter a valid FoxESS API key (at most 512 characters)")
+        return value
+
+    @field_validator("foxess_serial")
+    @classmethod
+    def foxess_device(cls, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
+            raise ValueError("Enter a valid FoxESS inverter serial number")
+        return value
 
     @field_validator("ev_savings_from")
     @classmethod

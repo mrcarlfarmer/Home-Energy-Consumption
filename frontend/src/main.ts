@@ -306,9 +306,45 @@ function fillSettings(): void {
   element<HTMLButtonElement>("tariff-fetch").disabled = !config.has_api_key || !config.account_number || !config.active_device_id;
   element<HTMLInputElement>("ha-clear-token").checked = false;
   text("ha-token-status", config.has_home_assistant_token ? "Token saved. Leave blank to keep it." : "No token saved.");
+  element<HTMLInputElement>("foxess-serial").value = config.foxess_serial ?? "";
+  element<HTMLInputElement>("foxess-key").value = "";
+  element<HTMLInputElement>("foxess-enabled").checked = !!config.foxess_enabled;
+  element<HTMLInputElement>("foxess-clear-key").checked = false;
+  text("foxess-key-status", config.has_foxess_api_key ? "API key saved. Leave blank to keep it." : "No API key saved.");
   const evToggle = element<HTMLInputElement>("analysis-basis");
   evToggle.disabled = !config.home_assistant_url || !config.home_assistant_entity;
   if (evToggle.disabled) evToggle.checked = false;
+}
+async function loadBattery(): Promise<void> {
+  const section = element("battery-status");
+  section.hidden = !config.foxess_enabled;
+  if (!config.foxess_enabled) return;
+  try {
+    const data = await api<{
+      health: { state: string; error_code: string | null; reported_at: string | null };
+      readings: { read_at: string; soc_pct: number | null; charge_w: number | null; discharge_w: number | null; export_w: number | null; import_w: number | null }[];
+    }>("/api/battery");
+    const latest = data.readings.at(-1);
+    text("battery-health", `FoxESS: ${data.health.state}${data.health.error_code ? ` (${data.health.error_code})` : ""}. Latest sample: ${latest ? new Date(latest.read_at).toLocaleString() : "unavailable"}.`);
+    const format = (value: number | null | undefined, unit: string): string => value == null ? "Unavailable" : `${number(value)} ${unit}`;
+    text("battery-soc", format(latest?.soc_pct, "%"));
+    text("battery-charge", format(latest?.charge_w, "W"));
+    text("battery-discharge", format(latest?.discharge_w, "W"));
+    text("battery-export", format(latest?.export_w, "W"));
+    text("battery-history-note", `${data.readings.length} samples in the last 24 hours (up to 5,000 shown). Measurements are sampled, may be delayed, and are not settled export or payback.`);
+    const body = element<HTMLTableSectionElement>("battery-readings");
+    body.replaceChildren();
+    for (const reading of [...data.readings].reverse()) {
+      const row = body.insertRow();
+      for (const value of [
+        new Date(reading.read_at).toLocaleString(), format(reading.soc_pct, "%"),
+        format(reading.charge_w, "W"), format(reading.discharge_w, "W"),
+        format(reading.export_w, "W"),
+      ]) row.insertCell().textContent = value;
+    }
+  } catch (error) {
+    text("battery-health", error instanceof Error ? error.message : "Battery data could not be loaded.");
+  }
 }
 function draft(): Record<string, unknown> {
   const data: Record<string, unknown> = {
@@ -741,6 +777,12 @@ async function renderDashboard(): Promise<void> {
       </div>
     </section>
     <div class="upper-aside">
+    <section id="battery-status" class="collection-panel" aria-labelledby="battery-title" hidden>
+    <div class="section-kicker"><h2 id="battery-title">Battery</h2><button id="battery-refresh" class="secondary" type="button">Refresh</button></div>
+    <p id="battery-health" role="status"></p><p>State of charge: <strong id="battery-soc">Unavailable</strong><br>
+    Charging: <strong id="battery-charge">Unavailable</strong><br>Discharging: <strong id="battery-discharge">Unavailable</strong><br>
+    Inverter-reported export: <strong id="battery-export">Unavailable</strong></p><p id="battery-history-note" class="note"></p>
+    <details><summary>Recent battery samples</summary><div class="table-scroll"><table><thead><tr><th scope="col">Time</th><th scope="col">State of charge</th><th scope="col">Charge power</th><th scope="col">Discharge power</th><th scope="col">Inverter export power</th></tr></thead><tbody id="battery-readings"></tbody></table></div></details></section>
     <section id="ev-status" class="ev-status ev-panel" aria-labelledby="ev-status-title" hidden>
       <div class="ev-observed"><div class="section-kicker"><h2 id="ev-status-title">EV charger</h2><span class="ev-kicker-tag">02 / Observed</span></div><div class="ev-badges" role="status"><span id="ev-plug"></span><span id="ev-charging"></span></div></div>
       <div class="ev-planned"><div class="section-kicker"><h3>Planned charging windows</h3><span class="planned-tag">Planned &mdash; Not Observed History</span></div><p id="ev-plan-note" class="note"></p><ul id="ev-windows"></ul></div>
@@ -806,6 +848,11 @@ async function renderDashboard(): Promise<void> {
     <label><span id="ha-token-label">Replace Home Assistant access token</span><input id="ha-token" aria-labelledby="ha-token-label" aria-describedby="ha-token-status" type="password" autocomplete="new-password" maxlength="4096"><small id="ha-token-status"></small></label>
     <div><label class="check"><input id="ha-enabled" type="checkbox">Collect Ohme power history</label><label class="check"><input id="ha-clear-token" type="checkbox">Clear saved Home Assistant token (disable EV collection first)</label></div></div>
     <p class="note">Collection runs independently every 60 seconds and gradually recovers the configured lookback (default: one day). EV exclusion uses joint meter / Ohme coverage within raw retention, omitting the minute either side of recorded charging starts/stops; it is an estimate, not total household load. Tokens stay in the backend database and private backups. Home Assistant must record this entity.</p>
+    <h2 class="settings-subheading">FoxESS battery</h2><div class="settings-grid">
+    <label>Inverter serial number<input id="foxess-serial" maxlength="128" autocomplete="off"></label>
+    <label>Replace FoxESS API key<input id="foxess-key" type="password" maxlength="512" autocomplete="new-password"><small id="foxess-key-status"></small></label>
+    <div><label class="check"><input id="foxess-enabled" type="checkbox">Collect FoxESS readings</label><label class="check"><input id="foxess-clear-key" type="checkbox">Clear saved FoxESS key (disable collection first)</label></div></div>
+    <p class="note">Read-only collection every five minutes. Other FoxESS applications share the vendor API allowance. The key is stored in the private database and backups. Data can be delayed or incomplete; export and payback calculations are not yet available.</p>
     <div class="actions"><button id="settings-save" type="submit">Save settings</button><button id="test" class="secondary" type="button">Test connectivity</button><button id="ha-test" class="secondary" type="button">Test Home Assistant</button></div><p class="note">Testing connectivity does not save settings or start polling. Save your meter settings, then use Start polling above or save with Enable polling checked.</p><p id="test-result" role="status"></p><p id="ha-test-result" role="status"></p></form></section>
     </main><main id="daily-page" hidden aria-label="Daily energy analysis"></main>
     <main id="diagnostics-page" hidden><section><div class="page-heading"><div><p class="eyebrow">COLLECTION &amp; RECOVERY</p><h1>Collection history</h1></div></div>
@@ -816,6 +863,8 @@ async function renderDashboard(): Promise<void> {
   fillSettings(); setRange(1440); fillAutoRefresh();
   bindThemeToggle();
   void loadTariff();
+  void loadBattery();
+  element("battery-refresh").onclick = () => { void loadBattery(); };
   dailyPage = new DailyPage(element("daily-page"), () => config, showError);
   element("diagnostics-refresh").onclick = () => { void loadDiagnostics(); };
   element("diagnostics-older").onclick = () => { void loadDiagnostics(true); };
@@ -905,15 +954,21 @@ async function renderDashboard(): Promise<void> {
       home_assistant_enabled: element<HTMLInputElement>("ha-enabled").checked,
       tariff_pricing_enabled: element<HTMLInputElement>("tariff-enabled").checked,
       ev_savings_from: element<HTMLInputElement>("ev-savings-from").value || null,
+      foxess_serial: element<HTMLInputElement>("foxess-serial").value.trim() || null,
+      foxess_enabled: element<HTMLInputElement>("foxess-enabled").checked,
     };
     if (element<HTMLInputElement>("clear-key").checked) data.api_key = null;
     const homeToken = element<HTMLInputElement>("ha-token").value;
     if (homeToken) data.home_assistant_token = homeToken;
     if (element<HTMLInputElement>("ha-clear-token").checked) data.home_assistant_token = null;
+    const foxessKey = element<HTMLInputElement>("foxess-key").value;
+    if (foxessKey) data.foxess_api_key = foxessKey;
+    if (element<HTMLInputElement>("foxess-clear-key").checked) data.foxess_api_key = null;
     try {
       config = await api<Config>("/api/config", data);
       fillSettings(); text("test-result", "Settings saved.");
       await loadTariff();
+      await loadBattery();
       await refresh();
     } catch (error) { showError(error); }
   };
