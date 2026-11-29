@@ -21,6 +21,88 @@ from pydantic import SecretStr, ValidationError
 ENTITY = "sensor.ohme_home_pro_power"
 
 
+@pytest.mark.parametrize("recovery_first", [True, False])
+@pytest.mark.parametrize("automatic_cursor", [True, False])
+async def test_automatic_and_requested_history_preserve_known_power(
+    store: Store, recovery_first: bool, automatic_cursor: bool
+) -> None:
+    config = await configure(store)
+    start = now_us() - DAY_US
+    second = 1_000_000
+    end = start + 80 * second
+    client = HomeAssistant(httpx.AsyncClient())
+    try:
+        recovery = EVRecovery(store, client)
+        await recovery.request(start, end, config["revision"])
+
+        async def write_recovery() -> None:
+            await store.save_ev_history(
+                config,
+                start,
+                end,
+                [
+                    EVInterval(start, start + 40 * second, 7_000_000),
+                    EVInterval(start + 40 * second, start + 60 * second, None),
+                    EVInterval(start + 60 * second, end, 3_000_000),
+                ],
+                recovery_cursor=start,
+            )
+
+        async def write_automatic() -> None:
+            await store.save_ev_history(
+                config,
+                start + 20 * second,
+                start + 100 * second,
+                [
+                    EVInterval(start + 20 * second, start + 30 * second, None),
+                    EVInterval(start + 30 * second, start + 50 * second, 0),
+                    EVInterval(start + 50 * second, start + 100 * second, None),
+                ],
+                cursor=start + 100 * second if automatic_cursor else None,
+            )
+
+        if recovery_first:
+            await write_recovery()
+            await write_automatic()
+        else:
+            await write_automatic()
+            await write_recovery()
+
+        async with store.read() as conn:
+            rows = await store.ev_rows(conn, ev_source(config), start, start + 100 * second)
+        assert rows == [
+            *([EVInterval(start, start + 20 * second, 7_000_000)] if recovery_first else []),
+            EVInterval(
+                start + (20 if recovery_first else 0) * second,
+                start + (30 if recovery_first else 40) * second,
+                7_000_000,
+            ),
+            EVInterval(start + (30 if recovery_first else 40) * second, start + 50 * second, 0),
+            EVInterval(start + 50 * second, start + 60 * second, None),
+            EVInterval(start + 60 * second, end, 3_000_000),
+            EVInterval(end, start + 100 * second, None),
+        ]
+        assert (
+            await store.save_ev_history(
+                config,
+                start + 20 * second,
+                start + 100 * second,
+                [EVInterval(start + 20 * second, start + 100 * second, None)],
+                cursor=start + 100 * second if automatic_cursor else None,
+            )
+            == 0
+        )
+        async with store.read() as conn:
+            assert await store.ev_rows(conn, ev_source(config), start, start + 100 * second) == rows
+        assert await store.ev_cursor(ev_source(config)) == (
+            start + 100 * second if automatic_cursor else None
+        )
+        status = await recovery.status(config)
+        assert status is not None and status["incomplete_windows"] == 1
+    finally:
+        await client.close()
+
+
 async def test_requested_ohme_recovery_resumes_and_preserves_known_power(store: Store) -> None:
     config = await configure(store)
     start = now_us() - 3 * DAY_US

@@ -881,31 +881,30 @@ class Store:
             ) as cur:
                 old = await cur.fetchall()
             incomplete = any(row.power_mw is None for row in intervals)
-            if recovery_cursor is not None:
-                # Purged or unavailable Recorder history must not erase retained evidence.
-                prior = [EVInterval(max(start, row[0]), min(end, row[1]), row[2]) for row in old]
-                boundaries = sorted(
-                    {start, end} | {t for row in intervals + prior for t in (row.start, row.end)}
-                )
-                merged: list[EVInterval] = []
-                new_index = old_index = 0
-                for left, right in zip(boundaries, boundaries[1:], strict=False):
-                    while intervals[new_index].end <= left:
-                        new_index += 1
-                    while old_index < len(prior) and prior[old_index].end <= left:
-                        old_index += 1
-                    value = intervals[new_index].power_mw
-                    if (
-                        value is None
-                        and old_index < len(prior)
-                        and prior[old_index].start <= left < prior[old_index].end
-                    ):
-                        value = prior[old_index].power_mw
-                    if merged and merged[-1].power_mw == value:
-                        merged[-1] = EVInterval(merged[-1].start, right, value)
-                    else:
-                        merged.append(EVInterval(left, right, value))
-                intervals = merged
+            # Purged or unavailable Recorder history must not erase retained evidence.
+            prior = [EVInterval(max(start, row[0]), min(end, row[1]), row[2]) for row in old]
+            boundaries = sorted(
+                {start, end} | {t for row in intervals + prior for t in (row.start, row.end)}
+            )
+            merged: list[EVInterval] = []
+            new_index = old_index = 0
+            for left, right in zip(boundaries, boundaries[1:], strict=False):
+                while intervals[new_index].end <= left:
+                    new_index += 1
+                while old_index < len(prior) and prior[old_index].end <= left:
+                    old_index += 1
+                value = intervals[new_index].power_mw
+                if (
+                    value is None
+                    and old_index < len(prior)
+                    and prior[old_index].start <= left < prior[old_index].end
+                ):
+                    value = prior[old_index].power_mw
+                if merged and merged[-1].power_mw == value:
+                    merged[-1] = EVInterval(merged[-1].start, right, value)
+                else:
+                    merged.append(EVInterval(left, right, value))
+            intervals = merged
             changed = [
                 EVInterval(max(start, row[0]), min(end, row[1]), row[2]) for row in old
             ] != intervals
