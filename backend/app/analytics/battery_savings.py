@@ -53,7 +53,9 @@ async def integrate(
     totals = Totals()
     if end <= start:
         return totals, None
-    snapshot = await store.tariff_snapshot(conn, config) if config["tariff_pricing_enabled"] else None
+    snapshot = (
+        await store.tariff_snapshot(conn, config) if config["tariff_pricing_enabled"] else None
+    )
     rates = (
         (
             await effective_rates(
@@ -78,9 +80,7 @@ async def integrate(
             a, b = left["at_us"], right["at_us"]
             last = int(b)
             if b - a > MAX_GAP_US or any(
-                row[field] is None
-                for row in (left, right)
-                for field in ("charge_w", "discharge_w")
+                row[field] is None for row in (left, right) for field in ("charge_w", "discharge_w")
             ):
                 continue
             duration = b - a
@@ -97,7 +97,9 @@ async def integrate(
                 if length > 0:
                     totals.priced_us += length
                     totals.charge_gbp += charge * length / KWH_DIVISOR * rate.pence_per_kwh / 100
-                    totals.avoided_gbp += discharge * length / KWH_DIVISOR * rate.pence_per_kwh / 100
+                    totals.avoided_gbp += (
+                        discharge * length / KWH_DIVISOR * rate.pence_per_kwh / 100
+                    )
                 j += 1
     return totals, last
 
@@ -131,17 +133,24 @@ async def archive_before(
                 "UPDATE battery_savings SET cursor_us=?,observed_us=?,priced_us=?,"
                 "charge_kwh=?,discharge_kwh=?,charge_gbp=?,avoided_gbp=? WHERE singleton=1",
                 (
-                    cursor, total.observed_us, total.priced_us, str(total.charge_kwh),
-                    str(total.discharge_kwh), str(total.charge_gbp), str(total.avoided_gbp),
+                    cursor,
+                    total.observed_us,
+                    total.priced_us,
+                    str(total.charge_kwh),
+                    str(total.discharge_kwh),
+                    str(total.charge_gbp),
+                    str(total.avoided_gbp),
                 ),
             )
             tracker["cursor_us"] = cursor
         else:
-            latest = (await one(
-                conn,
-                "SELECT max(at_us) FROM battery_readings WHERE serial=? AND at_us<? AND at_us>=?",
-                (tracker["serial"], cutoff, tracker["cursor_us"]),
-            ))[0]
+            latest = (
+                await one(
+                    conn,
+                    "SELECT max(at_us) FROM battery_readings WHERE serial=? AND at_us<? AND at_us>=?",
+                    (tracker["serial"], cutoff, tracker["cursor_us"]),
+                )
+            )[0]
             if latest is not None:
                 return tracker["serial"], int(latest)
     return tracker["serial"], tracker["cursor_us"]

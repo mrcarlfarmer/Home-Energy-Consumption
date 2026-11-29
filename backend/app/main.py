@@ -490,12 +490,16 @@ def create_app(
             if not all(
                 config[key]
                 for key in (
-                    "foxess_enabled", "foxess_serial", "tariff_pricing_enabled",
-                    "account_number", "active_device_id",
+                    "foxess_enabled",
+                    "foxess_serial",
+                    "tariff_pricing_enabled",
+                    "account_number",
+                    "active_device_id",
                 )
             ):
                 raise Problem(
-                    422, "missing_battery_savings_config",
+                    422,
+                    "missing_battery_savings_config",
                     "Enable FoxESS collection and tariff pricing for a saved account and meter first",
                 )
             async with conn.execute("SELECT * FROM battery_savings WHERE singleton=1") as cur:
@@ -508,7 +512,8 @@ def create_app(
             if row is not None:
                 if not battery_savings_matches(dict(row), config):
                     raise Problem(
-                        409, "battery_savings_source_changed",
+                        409,
+                        "battery_savings_source_changed",
                         "The saved battery or meter differs from the savings tracker",
                     )
                 await conn.execute(
@@ -524,7 +529,10 @@ def create_app(
                     (
                         config["foxess_serial"],
                         tariff_source(config["account_number"], config["active_device_id"]),
-                        start, start, investment, opening,
+                        start,
+                        start,
+                        investment,
+                        opening,
                     ),
                 )
         return await battery_savings_status(store)

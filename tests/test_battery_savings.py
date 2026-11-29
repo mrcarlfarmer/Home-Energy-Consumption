@@ -71,7 +71,9 @@ async def test_tariff_savings_and_archive_preserve_totals(store: Store) -> None:
     after = await status(store, START + 2 * STEP)
     assert after == before
     async with store.read() as conn:
-        assert (await one(conn, "SELECT count(*) FROM battery_readings WHERE serial=?", (SERIAL,)))[0] == 1
+        assert (await one(conn, "SELECT count(*) FROM battery_readings WHERE serial=?", (SERIAL,)))[
+            0
+        ] == 1
         assert (await one(conn, "SELECT cursor_us FROM battery_savings"))[0] == START + 2 * STEP
 
 
@@ -129,7 +131,9 @@ async def test_rate_boundary_and_archive_boundary_preserve_context(store: Store)
     after = await status(store, START + 2 * STEP)
     assert after == before
     async with store.read() as conn:
-        assert (await one(conn, "SELECT count(*) FROM battery_readings WHERE serial=?", (SERIAL,)))[0] == 2
+        assert (await one(conn, "SELECT count(*) FROM battery_readings WHERE serial=?", (SERIAL,)))[
+            0
+        ] == 2
 
 
 async def test_settings_validate_and_detect_source_changes(tmp_path: Path) -> None:
@@ -151,32 +155,61 @@ async def test_settings_validate_and_detect_source_changes(tmp_path: Path) -> No
             headers={"Origin": "http://testserver"},
         ) as client,
     ):
-        client.headers["X-CSRF-Token"] = (await client.get("/api/auth/session")).json()["csrf_token"]
+        client.headers["X-CSRF-Token"] = (await client.get("/api/auth/session")).json()[
+            "csrf_token"
+        ]
         payload = {"expected_revision": 1, "investment_gbp": "1000.00", "opening_gbp": "50.00"}
         assert (await client.post("/api/battery/savings", json=payload)).status_code == 422
-        saved = await client.post("/api/config", json={
-            "expected_revision": 1, "api_key": "test", "account_number": "A-TEST",
-            "active_device_id": DEVICE, "tariff_pricing_enabled": True, "foxess_serial": SERIAL,
-            "foxess_api_key": "test", "foxess_enabled": True,
-        })
+        saved = await client.post(
+            "/api/config",
+            json={
+                "expected_revision": 1,
+                "api_key": "test",
+                "account_number": "A-TEST",
+                "active_device_id": DEVICE,
+                "tariff_pricing_enabled": True,
+                "foxess_serial": SERIAL,
+                "foxess_api_key": "test",
+                "foxess_enabled": True,
+            },
+        )
         assert saved.status_code == 200
         payload["expected_revision"] = saved.json()["revision"]
-        assert (await client.post("/api/battery/savings", json={**payload, "investment_gbp": 0})).status_code == 422
+        assert (
+            await client.post("/api/battery/savings", json={**payload, "investment_gbp": 0})
+        ).status_code == 422
         result = await client.post("/api/battery/savings", json=payload)
         assert result.status_code == 200
         assert result.json()["configured"] and not result.json()["available"]
-        assert (await client.post("/api/battery/savings", json={**payload, "expected_revision": 1})).status_code == 409
-        changed = await client.post("/api/config", json={
-            "expected_revision": payload["expected_revision"], "foxess_serial": "OTHER",
-        })
+        assert (
+            await client.post("/api/battery/savings", json={**payload, "expected_revision": 1})
+        ).status_code == 409
+        changed = await client.post(
+            "/api/config",
+            json={
+                "expected_revision": payload["expected_revision"],
+                "foxess_serial": "OTHER",
+            },
+        )
         assert changed.status_code == 200
         response = await client.get("/api/battery/savings")
         assert response.json()["available"] is False
         assert "differs" in response.json()["warning"]
-        assert (await client.post("/api/battery/savings", json={
-            **payload, "expected_revision": changed.json()["revision"],
-        })).status_code == 409
-        reset = await client.post("/api/battery/savings", json={
-            **payload, "expected_revision": changed.json()["revision"], "reset": True,
-        })
+        assert (
+            await client.post(
+                "/api/battery/savings",
+                json={
+                    **payload,
+                    "expected_revision": changed.json()["revision"],
+                },
+            )
+        ).status_code == 409
+        reset = await client.post(
+            "/api/battery/savings",
+            json={
+                **payload,
+                "expected_revision": changed.json()["revision"],
+                "reset": True,
+            },
+        )
         assert reset.status_code == 200 and "warning" not in reset.json()
