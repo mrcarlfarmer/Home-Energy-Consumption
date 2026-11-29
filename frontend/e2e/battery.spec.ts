@@ -66,6 +66,7 @@ test("FoxESS settings redact the key and show sampled battery data", async ({ pa
   await expect(page.locator("#battery-soc")).toHaveText("55 %");
   await expect(page.locator("#battery-charge")).toHaveText("1,250 W");
   await expect(page.locator("#battery-export")).toHaveText("Unavailable");
+  await expect(page.locator("#hero-battery-draw")).toHaveText("0 W");
   await page.getByText("Battery samples in selected window").click();
   await expect(page.locator("#battery-readings tr")).toHaveCount(1);
   const checkOverlay = async (target: string) => {
@@ -158,6 +159,7 @@ test("battery recovery uses the selected window without starting meter recovery"
   await expect(page.locator("#chart .u-legend")).toContainText("Battery state of charge (%)");
   await expect(page.locator("#chart .u-legend")).not.toContainText("Battery discharging (W)");
   await expect(page.locator("#battery-soc")).toHaveText("80 %");
+  await expect(page.locator("#hero-battery-draw")).toHaveText("500 W");
   await page.getByText("Battery samples in selected window").click();
   await expect(page.locator("#battery-readings")).toContainText("25 %");
   expect(requested).toEqual({ from: new Date(from).toISOString(), to: new Date(to).toISOString(),
@@ -168,5 +170,6 @@ test("battery recovery uses the selected window without starting meter recovery"
   await expect(page.locator("#battery-history-note")).toContainText("unavailable");
   await expect(page.locator("#battery-readings tr")).toHaveCount(0);
   await expect(page.locator("#battery-soc")).toHaveText("Unavailable");
+  await expect(page.locator("#hero-battery-draw")).toHaveText("--");
   await expect(page.locator("#chart")).not.toContainText("Battery state of charge (%)");
 });

@@ -445,6 +445,7 @@ function scheduleBatteryRecovery(): void {
 function clearBatteryDisplay(): void {
   chart?.setBattery();
   for (const id of ["battery-soc", "battery-charge", "battery-discharge", "battery-export"]) text(id, "Unavailable");
+  text("hero-battery-draw", "--");
   text("battery-history-note", "Battery samples for the selected window are unavailable.");
   element<HTMLTableSectionElement>("battery-readings").replaceChildren();
 }
@@ -533,6 +534,7 @@ async function loadBattery(): Promise<void> {
   if (!config.foxess_enabled) {
     chart?.setBattery();
     batteryRecovery = null; batteryStatusReady = false; batteryRequestError = "";
+    text("hero-battery-draw", "--");
     showBatteryRecovery();
     return;
   }
@@ -552,6 +554,7 @@ async function loadBattery(): Promise<void> {
     text("battery-charge", format(latest?.charge_w, "W"));
     text("battery-discharge", format(latest?.discharge_w, "W"));
     text("battery-export", format(latest?.export_w, "W"));
+    text("hero-battery-draw", latest?.discharge_w == null ? "--" : `${number(latest.discharge_w)} W`);
     text("battery-history-note", [
       `${number(data.readings.length, 0)} ${data.readings.length === 1 ? "sample" : "samples"} in the selected window: ${new Date(data.from).toLocaleString()} to ${new Date(data.to).toLocaleString()}.`,
       data.truncated ? "Only the newest 5,000 samples are shown; select a shorter window." : "",
@@ -1002,6 +1005,7 @@ async function renderDashboard(): Promise<void> {
           <div class="spec-row"><span class="spec-label">Current Load</span><span id="hero-load-pct" class="spec-val accent">--</span></div>
           <div class="spec-row"><span class="spec-label">Available Headroom</span><span id="hero-headroom" class="spec-val">--</span></div>
           <div class="spec-row"><span class="spec-label">Grid Direction</span><span id="hero-direction" class="spec-val">--</span></div>
+          <div class="spec-row"><span class="spec-label">Battery Draw</span><span id="hero-battery-draw" class="spec-val">--</span></div>
         </div>
       </div>
       <div class="capacity-block">
