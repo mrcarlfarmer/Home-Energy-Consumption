@@ -76,7 +76,25 @@ timezone-aware RFC3339 `from` and `to` for another half-open range of at most
 `truncated` indicates that only the newest 5,000 samples in the range are shown.
 Missing values are null, not zero. Collection is disabled by default and uses a
 five-minute polling interval. Realtime samples over 15 minutes old are rejected
-as stale. Battery energy/payback calculation is not yet available.
+as stale.
+
+`POST /api/battery/savings` accepts `expected_revision`, `investment_gbp` (a
+positive amount to two decimal places) and `opening_gbp` (savings before the
+tracking start). FoxESS collection, tariff pricing, an account and meter must
+already be enabled/saved. The first request starts tracking at the current raw
+retention boundary; subsequent requests change the amounts, not the start. A
+changed battery or account/meter produces a 409 rather than mixing sources.
+An explicit `reset: true` discards the old archive and starts again from current
+retained history. Normal session, CSRF and Origin protections apply.
+
+`GET /api/battery/savings` returns `configured`, and when configured the
+investment, opening balance, start, available priced energy/costs, estimated
+known savings, net ROI, remaining amount, sample and price coverage, estimated
+countdown in days and UTC breakeven timestamp. Values needing unavailable
+pricing or a positive savings rate are null. `available: false` with a warning
+indicates an identity mismatch; without a warning it indicates no priced
+intervals. Figures use the assumptions and limitations documented in
+[battery savings methodology](analytics-methodology.md#battery-savings-and-payback).
 
 `POST /api/battery/recovery` accepts `expected_revision`, RFC3339 `from` and
 `to` and returns 202 with the queued recovery status. It requires the normal

@@ -11,7 +11,7 @@ A private Octopus Home Mini electricity dashboard for a Raspberry Pi running 64-
 - Optional Octopus household tariff pricing, with separate estimated costs for all energy while above 6 kW and only the excess.
 - Optional Intelligent Octopus Go bonus half-hours inferred from Ohme history under an explicit Prioritise Savings assumption.
 - Optional Ohme power history from Home Assistant, with a separate EV-excluded analysis view and joint-data coverage.
-- Optional read-only FoxESS Cloud battery samples, including state of charge and charge/discharge power.
+- Optional read-only FoxESS Cloud battery samples and tariff-based savings, ROI and payback estimates.
 - Live Ohme plug and charging status, with current and upcoming charging windows when Ohme supplies a plan.
 - Settings for API-key replacement, account/meter discovery, connectivity testing and polling control; password-protected by default, with explicit password-free LAN access available.
 - Always-on collection, restart-safe gap recovery, bounded storage, 30-day raw / 396-day five-minute / ten-year daily history, and gap/coverage reporting with local-calendar/DST handling.
@@ -40,9 +40,23 @@ newest three minutes and is limited to the configured raw retention period
 
 Measurements are source-timestamped and may be delayed, missing or unavailable
 from FoxESS; completing a recovery pass does not establish complete coverage.
-Expired samples are not restored. Daily energy totals, supplier export settlement,
-Axle rewards and payback calculations are not yet implemented; inverter export
-power is not proof of settled export or payment.
+Expired samples are not restored. Inverter export power is not proof of settled
+export or payment.
+
+To track battery savings, enable and save FoxESS collection and household tariff
+pricing, fetch the rates, then enter the battery investment under **Settings >
+Battery savings**. An optional opening balance represents savings *before* the
+displayed tracking start; don't include the same period twice. The tracker starts
+at the raw-retention boundary when first configured, so earlier savings need an
+opening balance. Summaries persist after battery samples expire.
+
+The estimate assumes grid-only charging and that all battery discharge avoids
+household import. It prices charge and discharge at their dated effective household
+import rates; exported battery energy is not separated and export payments are
+not included. Sample and price gaps are excluded, not treated as zero: displayed
+savings and ROI can be incomplete. The estimated breakeven projects the observed
+average savings rate, not future tariff or battery performance. See
+[battery savings methodology](docs/analytics-methodology.md#battery-savings-and-payback).
 
 ## Run on a Raspberry Pi
 

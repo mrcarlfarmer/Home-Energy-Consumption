@@ -72,7 +72,8 @@ An unchanged rate covering a whole retained five-minute/daily aggregate can
 price its exact threshold integrals. A rate boundary within an aggregate requires
 retained raw readings; otherwise the cost is unsupported because the aggregate
 cannot identify when its above-threshold energy occurred. The rolling tariff
-cache covers at most 31 days back (bounded by raw retention) and two days ahead.
+cache covers at most 31 days back (normally one day beyond raw retention for
+battery boundary pricing) and two days ahead.
 It does not promise prices for the full ten-year archive.
 
 ### Intelligent Octopus Go bonus half-hours
@@ -133,6 +134,53 @@ The resolver uses retained EV intervals, not a charging-shaped household demand
 curve. Older archives without these intervals cannot reconstruct eligibility.
 Existing rules still require raw detail when a rate boundary splits an
 aggregate. No new promise of exact multi-year adjusted costs is made.
+
+## Battery savings and payback
+
+The opt-in tracker assumes all battery charging is paid grid import, and all
+discharge offsets household import. This is appropriate only as an approximation
+for a grid-charged system without solar. Battery discharge exported to the grid
+cannot be distinguished here and is incorrectly valued as avoided import; no
+export income, standing charges, maintenance, financing or degradation is
+included. The tariff may include estimated Ohme bonus rates if that independent
+assumption is enabled. These are not bills or guaranteed returns.
+
+The earlier charge and discharge power is held between adjacent samples only
+when both fields are present at both ends and the gap is at most 15 minutes.
+No newest-sample extrapolation or gap filling is performed. Supported intervals
+are split at dated effective household tariff boundaries. Energy is integrated
+in kWh and priced in GBP with decimal arithmetic: charge cost is subtracted
+from the value of discharge at its contemporaneous import rate. Charge and
+discharge energy include all observed intervals; monetary amounts include only
+priced intervals. Losses appear through the separately measured input and output,
+not through an assumed efficiency. Negative prices remain negative.
+
+The first setup starts at the then-current raw-retention boundary. Optional
+opening savings must represent earlier periods only. Known estimated savings
+are opening savings plus the priced discharge value less the priced charge cost.
+ROI is `(known savings - investment) / investment * 100`; remaining payback is
+the investment less known savings, bounded below by zero. Sample coverage is
+supported time divided by elapsed tracking time; price coverage is priced time
+divided by supported time. Missing intervals can contain positive or negative
+savings, so neither the total nor ROI is necessarily a lower bound. If no
+priced interval exists, these values are unavailable rather than zero.
+
+The forecast divides tracked net savings (excluding the opening balance) by the
+entire elapsed tracking time and extends that average from now. The remaining
+amount divided by this average gives the countdown and estimated breakeven date.
+No forecast is shown for a nonpositive rate or a projection beyond 100 years;
+an estimated already-paid-back balance has a zero countdown but no invented
+historical breakeven date. Coverage gaps, changed rates, battery degradation,
+and future use make the projection uncertain.
+
+While raw samples remain, recoveries and rate corrections recalculate the
+estimate. As raw history expires, the priced sums and observed/price durations
+are atomically archived; missing prices at that point remain missing and later
+corrections cannot revise the archived sums. Keep collection and tariff pricing
+enabled and recover gaps promptly. The archive is bound to the saved battery,
+account and meter; changing them makes the result unavailable rather than
+mixing different sources. An explicitly confirmed restart discards the archive
+and starts with currently retained history and the supplied opening balance.
 
 ## EV exclusion
 

@@ -1,4 +1,4 @@
-import { api, ApiError, authenticationRequired, BatteryData, BatteryRecovery, Config, DailyPeaks, Device, EVRecovery, History, RecoveryStatus, session, Snapshot, StorageStatus, Summary, TariffStatus } from "./api";
+import { api, ApiError, authenticationRequired, BatteryData, BatteryRecovery, BatterySavings, Config, DailyPeaks, Device, EVRecovery, History, RecoveryStatus, session, Snapshot, StorageStatus, Summary, TariffStatus } from "./api";
 import { DemandChart } from "./charts";
 import { DailyPage, dayLink } from "./daily";
 import "./styles.css";
@@ -29,6 +29,8 @@ let batteryRecoveryBusy = false;
 let batteryStatusReady = false;
 let batteryRequestError = "";
 let batteryRequestId = 0;
+let batterySavingsRequestId = 0;
+let batterySavingsFormDirty = false;
 let batteryPollTimer: number | undefined;
 let evRecovery: EVRecovery | null = null;
 let evRecoveryBusy = false;
@@ -238,6 +240,7 @@ function cleanup(): void {
   recoveryHealth = undefined; recoveryConnected = false; recoveryRequestError = "";
   batteryRecovery = null; batteryRecoveryBusy = false; batteryStatusReady = false;
   batteryRequestError = ""; batteryRequestId++;
+  batterySavingsRequestId++; batterySavingsFormDirty = false;
   window.clearTimeout(batteryPollTimer); batteryPollTimer = undefined;
   evRecovery = null; evRecoveryBusy = false; evStatusReady = false; evRecoveryError = "";
   evRequestId++; evConfigEpoch++;
@@ -446,6 +449,50 @@ function clearBatteryDisplay(): void {
   element<HTMLTableSectionElement>("battery-readings").replaceChildren();
 }
 
+async function loadBatterySavings(fill = false): Promise<void> {
+  const current = generation, request = ++batterySavingsRequestId;
+  const clearResults = (): void => {
+    for (const id of ["battery-savings-total", "battery-savings-roi", "battery-savings-remaining",
+      "battery-savings-countdown", "battery-savings-date"]) text(id, "Unavailable");
+  };
+  try {
+    const data = await api<BatterySavings>("/api/battery/savings");
+    if (current !== generation || request !== batterySavingsRequestId) return;
+    if (!data.configured) {
+      clearResults();
+      text("battery-savings-results", "Set up battery savings in Settings.");
+      text("battery-savings-settings-status", "Not configured.");
+      return;
+    }
+    if (fill || !batterySavingsFormDirty) {
+      element<HTMLInputElement>("battery-investment").value = String(data.investment_gbp);
+      element<HTMLInputElement>("battery-opening").value = String(data.opening_gbp);
+      batterySavingsFormDirty = false;
+    }
+    text("battery-savings-settings-status", `Tracking starts ${new Date(data.from).toLocaleString()}. Opening savings must be from before this time.`);
+    if ("warning" in data) {
+      clearResults();
+      text("battery-savings-results", data.warning);
+      return;
+    }
+    text("battery-savings-total", money(data.total_savings_gbp));
+    text("battery-savings-roi", data.roi_pct == null ? "Unavailable" : `${number(data.roi_pct, 1)}%`);
+    text("battery-savings-remaining", money(data.remaining_gbp));
+    text("battery-savings-countdown", data.payback_days == null ? "Unavailable"
+      : data.payback_days === 0 ? "Estimated payback reached"
+      : `${number(Math.ceil(data.payback_days), 0)} days`);
+    text("battery-savings-date", data.breakeven_at ? new Date(data.breakeven_at).toLocaleDateString() : "Unavailable");
+    text("battery-savings-results", data.available
+      ? `Since ${new Date(data.from).toLocaleString()}: avoided import ${money(data.avoided_cost_gbp)}, less charging ${money(data.charge_cost_gbp)}. Battery sample coverage ${number(data.coverage_pct, 1)}%; price coverage of observed time ${number(data.price_coverage_pct, 1)}%. Missing periods are not included.`
+      : "No priced battery intervals are available yet. Enable tariff pricing and fetch rates.");
+  } catch (error) {
+    if (current !== generation || request !== batterySavingsRequestId) return;
+    clearResults();
+    text("battery-savings-results", `Savings unavailable: ${error instanceof Error ? error.message : "Request failed"}.`);
+    text("battery-savings-settings-status", "Savings settings could not be loaded.");
+  }
+}
+
 function batteryConfigMatches(revision: number): boolean {
   if (revision === config.revision) return true;
   batteryRecovery = null; batteryStatusReady = false;
@@ -465,6 +512,7 @@ async function refreshBatteryRecovery(): Promise<void> {
     if (!batteryConfigMatches(data.config_revision)) return;
     const finished = batteryRecovery?.state === "pending" && data.recovery?.state === "complete";
     batteryRecovery = data.recovery; batteryStatusReady = true; batteryRequestError = "";
+    void loadBatterySavings();
     showBatteryRecovery();
     if (finished) { await loadBattery(); return; }
   } catch (error) {
@@ -508,7 +556,7 @@ async function loadBattery(): Promise<void> {
       `${number(data.readings.length, 0)} ${data.readings.length === 1 ? "sample" : "samples"} in the selected window: ${new Date(data.from).toLocaleString()} to ${new Date(data.to).toLocaleString()}.`,
       data.truncated ? "Only the newest 5,000 samples are shown; select a shorter window." : "",
       Date.parse(data.from) < Date.parse(data.retained_from) ? `Raw battery retention begins ${new Date(data.retained_from).toLocaleString()}.` : "",
-      "Measurements may be delayed or missing and are not settled export or payback.",
+      "Measurements may be delayed or missing; inverter export is not settled export.",
     ].filter(Boolean).join(" "));
     const body = element<HTMLTableSectionElement>("battery-readings");
     body.replaceChildren();
@@ -974,6 +1022,11 @@ async function renderDashboard(): Promise<void> {
     <p id="battery-health" role="status"></p><p>State of charge: <strong id="battery-soc">Unavailable</strong><br>
     Charging: <strong id="battery-charge">Unavailable</strong><br>Discharging: <strong id="battery-discharge">Unavailable</strong><br>
     Inverter-reported export: <strong id="battery-export">Unavailable</strong></p><p id="battery-history-note" class="note"></p>
+    <h3>Battery savings estimate</h3><p>Known estimated savings: <strong id="battery-savings-total">Unavailable</strong><br>
+    Net ROI: <strong id="battery-savings-roi">Unavailable</strong><br>Remaining to pay back: <strong id="battery-savings-remaining">Unavailable</strong><br>
+    Estimated countdown: <strong id="battery-savings-countdown">Unavailable</strong><br>Estimated breakeven: <strong id="battery-savings-date">Unavailable</strong></p>
+    <p id="battery-savings-results" class="note" role="status">Loading savings...</p>
+    <p class="note">Assumes all charging is grid-paid and all discharge avoids household import; exported battery energy is not separated. No solar, export payments, maintenance or financing are included. ROI is (savings minus investment) / investment. The forecast extends the observed average; it is not guaranteed.</p>
     <details><summary>Battery samples in selected window</summary><div class="table-scroll"><table><thead><tr><th scope="col">Time</th><th scope="col">State of charge</th><th scope="col">Charge power</th><th scope="col">Discharge power</th><th scope="col">Inverter export power</th><th scope="col">Inverter import power</th></tr></thead><tbody id="battery-readings"></tbody></table></div></details></section>
     <section id="ev-status" class="ev-status ev-panel" aria-labelledby="ev-status-title" hidden>
       <div class="ev-observed"><div class="section-kicker"><h2 id="ev-status-title">EV charger</h2><span class="ev-kicker-tag">02 / Observed</span></div><div class="ev-badges" role="status"><span id="ev-plug"></span><span id="ev-charging"></span></div></div>
@@ -1052,8 +1105,13 @@ async function renderDashboard(): Promise<void> {
     <label>Inverter serial number<input id="foxess-serial" maxlength="128" autocomplete="off"></label>
     <label>Replace FoxESS API key<input id="foxess-key" type="password" maxlength="512" autocomplete="new-password"><small id="foxess-key-status"></small></label>
     <div><label class="check"><input id="foxess-enabled" type="checkbox">Collect FoxESS readings</label><label class="check"><input id="foxess-clear-key" type="checkbox">Clear saved FoxESS key (disable collection first)</label></div></div>
-    <p class="note">Read-only collection every five minutes. Other FoxESS applications share the vendor API allowance. The key is stored in the private database and backups. Data can be delayed or incomplete; export and payback calculations are not yet available.</p>
+    <p class="note">Read-only collection every five minutes. Other FoxESS applications share the vendor API allowance. The key is stored in the private database and backups. Data can be delayed or incomplete.</p>
     <div class="actions"><button id="settings-save" type="submit">Save settings</button><button id="test" class="secondary" type="button">Test connectivity</button><button id="ha-test" class="secondary" type="button">Test Home Assistant</button></div><p class="note">Testing connectivity does not save settings or start polling. Save your meter settings, then use Start polling above or save with Enable polling checked.</p><p id="test-result" role="status"></p><p id="ha-test-result" role="status"></p></form></section>
+    <section><h2>Battery savings</h2><form id="battery-savings-form"><div class="settings-grid">
+    <label>Battery investment (£)<input id="battery-investment" type="number" min="0.01" max="100000000" step="0.01" required></label>
+    <label>Opening savings (£)<input id="battery-opening" type="number" min="-100000000" max="100000000" step="0.01" value="0" required></label></div>
+    <p class="note">Enable and save FoxESS collection and tariff pricing first. Tracking includes available retained battery history. Opening savings are a separate estimate for before tracking starts; do not include the same period twice. Future savings are estimated from grid charging and discharge at dated household rates.</p>
+    <button type="submit">Save battery savings</button> <button id="battery-savings-reset" class="secondary" type="button">Restart savings tracking</button><p id="battery-savings-settings-status" role="status"></p></form></section>
     </main><main id="daily-page" hidden aria-label="Daily energy analysis"></main>
     <main id="diagnostics-page" hidden><section><div class="page-heading"><div><p class="eyebrow">COLLECTION &amp; RECOVERY</p><h1>Collection history</h1></div></div>
     <p class="note">Meter collection and recovery events, plus application warnings and errors, recorded from this version onward. Up to 10,000 events or 30 days are retained. Earlier container logs are not included. Exception details and credentials are not stored.</p>
@@ -1063,6 +1121,8 @@ async function renderDashboard(): Promise<void> {
   fillSettings(); setRange(1440); fillAutoRefresh();
   bindThemeToggle();
   void loadTariff();
+  void loadBatterySavings();
+  element<HTMLFormElement>("battery-savings-form").oninput = () => { batterySavingsFormDirty = true; };
   element("battery-refresh").onclick = () => { void loadBattery(); };
   dailyPage = new DailyPage(element("daily-page"), () => config, showError);
   element("diagnostics-refresh").onclick = () => { void loadDiagnostics(); };
@@ -1223,6 +1283,33 @@ async function renderDashboard(): Promise<void> {
       await loadBattery();
       await refresh();
     } catch (error) { showError(error); }
+  };
+  element<HTMLFormElement>("battery-savings-form").onsubmit = async event => {
+    event.preventDefault();
+    try {
+      await api<BatterySavings>("/api/battery/savings", {
+        expected_revision: config.revision,
+        investment_gbp: element<HTMLInputElement>("battery-investment").value,
+        opening_gbp: element<HTMLInputElement>("battery-opening").value,
+      });
+      await loadBatterySavings(true);
+    } catch (error) {
+      text("battery-savings-settings-status", error instanceof Error ? error.message : "Unable to save battery savings.");
+    }
+  };
+  element<HTMLButtonElement>("battery-savings-reset").onclick = async () => {
+    const form = element<HTMLFormElement>("battery-savings-form");
+    if (!form.reportValidity() || !window.confirm("Restart savings tracking? This permanently removes the archived savings history. Only currently retained samples can be recalculated.")) return;
+    try {
+      await api<BatterySavings>("/api/battery/savings", {
+        expected_revision: config.revision, reset: true,
+        investment_gbp: element<HTMLInputElement>("battery-investment").value,
+        opening_gbp: element<HTMLInputElement>("battery-opening").value,
+      });
+      await loadBatterySavings(true);
+    } catch (error) {
+      text("battery-savings-settings-status", error instanceof Error ? error.message : "Unable to restart battery savings.");
+    }
   };
   element<HTMLButtonElement>("tariff-fetch").onclick = async () => {
     const button = element<HTMLButtonElement>("tariff-fetch"); button.disabled = true;

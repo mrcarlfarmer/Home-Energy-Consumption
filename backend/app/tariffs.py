@@ -374,7 +374,7 @@ class TariffPricing:
                 raise StoragePressure("Storage capacity exhausted")
             self.not_before = time.monotonic() + 60
             end = now_us() + 2 * DAY_US
-            start = end - (min(self.store.policy.raw_days, 31) + 2) * DAY_US
+            start = end - (min(self.store.policy.raw_days + 1, 31) + 2) * DAY_US
             try:
                 async with asyncio.timeout(90):
                     rates, details = await self.provider.fetch(config, start, end)

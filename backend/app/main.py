@@ -20,6 +20,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.analytics.battery_savings import matches as battery_savings_matches
+from app.analytics.battery_savings import status as battery_savings_status
 from app.analytics.day import daily_analysis
 from app.analytics.service import Analytics, Rebuilding, bounds
 from app.api_models import (
@@ -47,6 +49,7 @@ from app.home_assistant import HomeAssistant, HomeAssistantError
 from app.kraken import Kraken, KrakenError
 from app.models import (
     BatteryRecoveryRequest,
+    BatterySavingsUpdate,
     ConfigUpdate,
     EVRecoveryRequest,
     HomeAssistantTest,
@@ -57,6 +60,7 @@ from app.models import (
     TestConfig,
     iso,
     now_us,
+    tariff_source,
     timestamp_us,
 )
 from app.poller import Poller
@@ -470,6 +474,60 @@ def create_app(
             "readings": rows,
             "recovery": await battery_recovery.status(serial),
         }
+
+    @app.get("/api/battery/savings")
+    async def battery_savings(session: SessionDep) -> dict[str, Any]:
+        return await battery_savings_status(store)
+
+    @app.post("/api/battery/savings")
+    async def save_battery_savings(
+        data: BatterySavingsUpdate, session: SessionDep
+    ) -> dict[str, Any]:
+        async with store.write() as conn:
+            config = dict(await one(conn, "SELECT * FROM app_config WHERE singleton=1"))
+            if config["revision"] != data.expected_revision:
+                raise Problem(409, "config_conflict", "Settings changed; reload before saving")
+            if not all(
+                config[key]
+                for key in (
+                    "foxess_enabled", "foxess_serial", "tariff_pricing_enabled",
+                    "account_number", "active_device_id",
+                )
+            ):
+                raise Problem(
+                    422, "missing_battery_savings_config",
+                    "Enable FoxESS collection and tariff pricing for a saved account and meter first",
+                )
+            async with conn.execute("SELECT * FROM battery_savings WHERE singleton=1") as cur:
+                row = await cur.fetchone()
+            investment = int(data.investment_gbp * 100)
+            opening = int(data.opening_gbp * 100)
+            if row is not None and data.reset:
+                await conn.execute("DELETE FROM battery_savings WHERE singleton=1")
+                row = None
+            if row is not None:
+                if not battery_savings_matches(dict(row), config):
+                    raise Problem(
+                        409, "battery_savings_source_changed",
+                        "The saved battery or meter differs from the savings tracker",
+                    )
+                await conn.execute(
+                    "UPDATE battery_savings SET investment_pence=?,opening_pence=? WHERE singleton=1",
+                    (investment, opening),
+                )
+            else:
+                start = max(0, now_us() - store.policy.raw_days * DAY_US)
+                await conn.execute(
+                    "INSERT INTO battery_savings"
+                    "(singleton,serial,source,start_us,cursor_us,investment_pence,opening_pence) "
+                    "VALUES(1,?,?,?,?,?,?)",
+                    (
+                        config["foxess_serial"],
+                        tariff_source(config["account_number"], config["active_device_id"]),
+                        start, start, investment, opening,
+                    ),
+                )
+        return await battery_savings_status(store)
 
     @app.get("/api/battery/recovery")
     async def battery_recovery_status(session: SessionDep) -> dict[str, Any]:

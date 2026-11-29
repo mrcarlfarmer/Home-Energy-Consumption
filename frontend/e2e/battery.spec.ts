@@ -2,6 +2,39 @@ import { expect, test } from "@playwright/test";
 
 test.use({ baseURL: "http://127.0.0.1:8766" });
 
+test("battery savings settings and estimated payback", async ({ page }) => {
+  const auth = await (await page.request.get("/api/auth/session")).json();
+  const config = await (await page.request.get("/api/config")).json();
+  const configured = await page.request.post("/api/config", {
+    headers: { Origin: "http://127.0.0.1:8766", "X-CSRF-Token": auth.csrf_token },
+    data: { expected_revision: config.revision, foxess_serial: "SAVINGS-TEST",
+      foxess_api_key: "test-key", foxess_enabled: true },
+  });
+  expect(configured.ok()).toBeTruthy();
+  let saved: unknown;
+  await page.route("**/api/battery/savings", async route => {
+    if (route.request().method() === "POST") saved = route.request().postDataJSON();
+    await route.fulfill({ json: saved ? {
+      configured: true, available: true, from: "2026-01-01T00:00:00Z", to: "2026-01-02T00:00:00Z",
+      investment_gbp: 1000, opening_gbp: 100, charge_kwh: 10, discharge_kwh: 9,
+      charge_cost_gbp: 1, avoided_cost_gbp: 4, tracked_savings_gbp: 3, total_savings_gbp: 103,
+      roi_pct: -89.7, remaining_gbp: 897, payback_days: 299, breakeven_at: "2026-10-28T00:00:00Z",
+      coverage_pct: 100, price_coverage_pct: 100,
+    } : { configured: false } });
+  });
+  await page.goto("/");
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByLabel("Battery investment (£)").fill("1000");
+  await page.getByLabel("Opening savings (£)").fill("100");
+  await page.getByRole("button", { name: "Save battery savings" }).click();
+  await expect(page.locator("#battery-savings-settings-status")).toContainText("Tracking starts");
+  expect(saved).toMatchObject({ investment_gbp: "1000", opening_gbp: "100" });
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(page.locator("#battery-savings-total")).toHaveText("£103.00");
+  await expect(page.locator("#battery-savings-roi")).toHaveText("-89.7%");
+  await expect(page.locator("#battery-savings-countdown")).toHaveText("299 days");
+});
+
 test("FoxESS settings redact the key and show sampled battery data", async ({ page }) => {
   let plotted: { from: number; to: number; at: number } | undefined;
   await page.route(/\/api\/battery(?:\?.*)?$/, async route => {
@@ -115,7 +148,7 @@ test("battery recovery uses the selected window without starting meter recovery"
   await page.getByLabel("To (browser local time)").fill(to);
   await page.getByRole("button", { name: "Apply custom range" }).click();
   await expect(page.locator("#battery-history-note")).toContainText("0 samples");
-  await expect(page.locator("#chart .u-legend")).not.toContainText("Battery state of charge (%)");
+  await expect(page.locator("#chart")).not.toContainText("Battery state of charge (%)");
   await expect(page.getByRole("button", { name: "Recover missing readings" })).toBeDisabled();
   await page.getByRole("button", { name: "Recover battery history" }).click();
   await expect(page.locator("#battery-recovery-status")).toContainText("queued or running");
@@ -135,5 +168,5 @@ test("battery recovery uses the selected window without starting meter recovery"
   await expect(page.locator("#battery-history-note")).toContainText("unavailable");
   await expect(page.locator("#battery-readings tr")).toHaveCount(0);
   await expect(page.locator("#battery-soc")).toHaveText("Unavailable");
-  await expect(page.locator("#chart .u-legend")).not.toContainText("Battery state of charge (%)");
+  await expect(page.locator("#chart")).not.toContainText("Battery state of charge (%)");
 });

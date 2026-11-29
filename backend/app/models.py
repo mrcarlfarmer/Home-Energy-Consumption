@@ -251,6 +251,14 @@ class RecoveryRequest(BaseModel):
     to: str = Field(max_length=64)
 
 
+class BatterySavingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=1)
+    investment_gbp: Decimal = Field(gt=0, le=100_000_000, max_digits=11, decimal_places=2)
+    opening_gbp: Decimal = Field(ge=-100_000_000, le=100_000_000, max_digits=11, decimal_places=2)
+    reset: bool = False
+
+
 class BatteryRecoveryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(ge=1)
