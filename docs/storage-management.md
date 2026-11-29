@@ -40,12 +40,21 @@ schema 11 and require a compatible backup for rollback.
 Schema 12 adds FoxESS settings and battery sample storage. Back up before
 upgrading; older application versions reject schema 12 and require a compatible
 backup for rollback. Battery samples expire after the configured raw retention
-period; no long-term battery rollup is yet available.
+period, apart from a single boundary sample retained for an active savings
+tracker.
 
 Schema 13 adds persistent FoxESS battery-history recovery progress. Back up
 before upgrading; older application versions reject schema 13 and require a
 compatible backup for rollback. Recovery cannot reinsert samples outside raw
 retention, including samples that expire while a request is in flight.
+
+Schema 15 adds the optional battery savings tracker and its durable aggregate.
+Back up before upgrading; older applications reject this schema and require a
+compatible backup for rollback. Pricing and sample corrections are reflected
+while raw data is retained. At expiry, the tracker atomically saves the priced
+aggregate and coverage; expired samples and later price corrections cannot
+reconstruct or revise that archive. While a tracker exists, up to one hour of
+extra EV boundary context is retained for pricing settlement slots.
 
 ## Prepare a new bounded filesystem on the Pi
 

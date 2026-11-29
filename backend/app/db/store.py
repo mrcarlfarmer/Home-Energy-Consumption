@@ -109,6 +109,7 @@ class Store:
                         "012_battery.sql",
                         "013_battery_recovery.sql",
                         "014_ev_recovery.sql",
+                        "015_battery_savings.sql",
                     )
                     if version > len(migrations):
                         raise RuntimeError("Database schema is newer than this application")
@@ -1182,11 +1183,16 @@ class Store:
                 "DELETE FROM recovery_gaps WHERE end_us<?",
                 (at - self.policy.daily_days * DAY_US,),
             )
+            from app.analytics.battery_savings import archive_before
+
+            battery_cursor = await archive_before(self, conn, raw_cutoff)
+            # Keep settlement-slot context until the last battery interval can be archived.
+            ev_cutoff = raw_cutoff - 3_600_000_000 if battery_cursor is not None else raw_cutoff
             async with conn.execute(
-                "SELECT DISTINCT device_id FROM ev_intervals WHERE end_us<=?", (raw_cutoff,)
+                "SELECT DISTINCT device_id FROM ev_intervals WHERE end_us<=?", (ev_cutoff,)
             ) as cur:
                 ev_devices = await cur.fetchall()
-            await conn.execute("DELETE FROM ev_intervals WHERE end_us<=?", (raw_cutoff,))
+            await conn.execute("DELETE FROM ev_intervals WHERE end_us<=?", (ev_cutoff,))
             for ev_device in ev_devices:
                 await conn.execute(
                     "UPDATE devices SET data_version=data_version+1 WHERE device_id=?",
@@ -1197,7 +1203,13 @@ class Store:
                 "AND cursor_us<?",
                 (raw_cutoff,),
             )
-            await conn.execute("DELETE FROM battery_readings WHERE at_us<?", (raw_cutoff,))
+            if battery_cursor is None:
+                await conn.execute("DELETE FROM battery_readings WHERE at_us<?", (raw_cutoff,))
+            else:
+                await conn.execute(
+                    "DELETE FROM battery_readings WHERE at_us<? AND NOT (serial=? AND at_us=?)",
+                    (raw_cutoff, *battery_cursor),
+                )
         self.last_maintenance_at = iso(at)
         return count
 

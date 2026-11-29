@@ -45,6 +45,15 @@ export interface BatteryData {
   from: string; to: string; retained_from: string; truncated: boolean;
   latest: BatteryReading | null; readings: BatteryReading[]; recovery: BatteryRecovery | null;
 }
+export type BatterySavings =
+  | { configured: false }
+  | { configured: true; available: false; warning: string; investment_gbp: number; opening_gbp: number; from: string }
+  | { configured: true; available: boolean; from: string; to: string; investment_gbp: number;
+      opening_gbp: number; charge_kwh: number; discharge_kwh: number;
+      charge_cost_gbp: number | null; avoided_cost_gbp: number | null;
+      tracked_savings_gbp: number | null; total_savings_gbp: number | null; roi_pct: number | null;
+      remaining_gbp: number | null; payback_days: number | null; breakeven_at: string | null;
+      coverage_pct: number; price_coverage_pct: number };
 export interface ChargerStatus {
   status: "unplugged" | "plugged_in" | "charging" | "paused" | "finished" | "pending_approval" | null;
   windows: { start: string; end: string }[] | null;
