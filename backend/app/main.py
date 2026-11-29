@@ -393,9 +393,7 @@ def create_app(
         }
 
     @app.post("/api/home-assistant/recovery", status_code=202)
-    async def request_ev_recovery(
-        data: EVRecoveryRequest, session: SessionDep
-    ) -> dict[str, Any]:
+    async def request_ev_recovery(data: EVRecoveryRequest, session: SessionDep) -> dict[str, Any]:
         try:
             start, end = bounds(data.from_, data.to)
             if (await store.capacity())["storage_paused"]:
