@@ -147,3 +147,174 @@ test("Ohme recovery uses the selected window and reports incomplete history", as
   expect(meterRequests).toBe(0);
   expect(errors).toEqual([]);
 });
+
+for (const source of ["polling", "settings"] as const) {
+  test(`Ohme recovery waits for the current status after a ${source} save`, async ({ page }) => {
+    const config = await (await page.request.get("/api/config")).json();
+    const saved = { ...config, revision: config.revision + 1 };
+    let releaseOld!: () => void, releaseNew!: () => void;
+    const oldResponse = new Promise<void>(resolve => { releaseOld = resolve; });
+    const newResponse = new Promise<void>(resolve => { releaseNew = resolve; });
+    let requests = 0;
+    await page.route("**/api/home-assistant/recovery", async route => {
+      const request = ++requests;
+      if (request === 1) await oldResponse;
+      else await newResponse;
+      await route.fulfill({ json: { enabled: true, config_revision: request === 1 ? config.revision : saved.revision, recovery: null } });
+    });
+    await page.route("**/api/config", async route => {
+      if (route.request().method() === "POST") await route.fulfill({ json: saved });
+      else await route.continue();
+    });
+    await page.goto("/");
+    await expect.poll(() => requests).toBe(1);
+    const button = page.locator("#recover-ohme");
+    await expect(button).toBeDisabled();
+    if (source === "polling") {
+      await page.getByRole("button", { name: "Start polling" }).click();
+    } else {
+      await page.getByRole("link", { name: "Settings", exact: true }).click();
+      await page.getByRole("button", { name: "Save settings", exact: true }).click();
+      await expect(page.locator("#test-result")).toHaveText("Settings saved.");
+    }
+    await expect.poll(() => requests).toBe(2);
+    const oldDone = page.waitForResponse(response => response.url().endsWith("/api/home-assistant/recovery"));
+    releaseOld();
+    await oldDone;
+    await expect(button).toBeDisabled();
+    await expect(page.locator("#ev-recovery-status")).not.toContainText("Settings changed");
+    releaseNew();
+    await expect(button).toBeEnabled();
+  });
+}
+
+test("Ohme recovery refetches when status observes a polling save before its response", async ({ page }) => {
+  const config = await (await page.request.get("/api/config")).json();
+  const saved = { ...config, revision: config.revision + 1 };
+  let releaseStatus!: () => void, releaseSave!: () => void, postStarted = false, requests = 0;
+  const statusResponse = new Promise<void>(resolve => { releaseStatus = resolve; });
+  const saveResponse = new Promise<void>(resolve => { releaseSave = resolve; });
+  await page.route("**/api/config", async route => {
+    if (route.request().method() === "POST") {
+      postStarted = true;
+      await saveResponse;
+      await route.fulfill({ json: saved });
+    } else await route.continue();
+  });
+  await page.route("**/api/home-assistant/recovery", async route => {
+    if (++requests === 1) await statusResponse;
+    await route.fulfill({ json: { enabled: true, config_revision: saved.revision, recovery: null } });
+  });
+  await page.goto("/");
+  await expect.poll(() => requests).toBe(1);
+  await page.getByRole("button", { name: "Start polling" }).click();
+  await expect.poll(() => postStarted).toBe(true);
+  releaseStatus();
+  await expect(page.locator("#ev-recovery-status")).toContainText("Settings changed in another session");
+  releaseSave();
+  await expect.poll(() => requests).toBe(2);
+  await expect(page.locator("#recover-ohme")).toBeEnabled();
+  await expect(page.locator("#ev-recovery-status")).toBeEmpty();
+});
+
+for (const status of [202, 409]) {
+  test(`stale Ohme recovery request response ${status} cannot replace current status`, async ({ page }) => {
+    const config = await (await page.request.get("/api/config")).json();
+    const saved = { ...config, revision: config.revision + 1 };
+    let revision = config.revision, releasePost!: () => void, postStarted = false;
+    const postResponse = new Promise<void>(resolve => { releasePost = resolve; });
+    await page.route("**/api/config", async route => {
+      if (route.request().method() === "POST") {
+        revision = saved.revision;
+        await route.fulfill({ json: saved });
+      } else await route.continue();
+    });
+    await page.route("**/api/home-assistant/recovery", async route => {
+      if (route.request().method() === "POST") {
+        postStarted = true;
+        await postResponse;
+        const at = new Date(Date.now() - 86400000).toISOString();
+        await route.fulfill({ status, json: status === 202 ? {
+          state: "pending", from: at, cursor: at, to: at, incomplete_windows: 0,
+          expired: false, error_code: null, retry_at: null, worker_error: null,
+        } : { detail: "Obsolete request" } });
+      } else await route.fulfill({ json: { enabled: true, config_revision: revision, recovery: null } });
+    });
+    await page.goto("/");
+    const button = page.locator("#recover-ohme");
+    await expect(button).toBeEnabled();
+    await button.click();
+    await expect.poll(() => postStarted).toBe(true);
+    await page.getByRole("button", { name: "Start polling" }).click();
+    await expect(button).toBeEnabled();
+    const oldDone = page.waitForResponse(response =>
+      response.url().endsWith("/api/home-assistant/recovery") && response.request().method() === "POST",
+    );
+    releasePost();
+    await oldDone;
+    await expect(button).toBeEnabled();
+    await expect(page.locator("#ev-recovery-status")).toBeEmpty();
+  });
+}
+
+test("Ohme recovery clears the previous meter status when a snapshot replaces configuration", async ({ page }) => {
+  const config = await (await page.request.get("/api/config")).json();
+  const saved = { ...config, revision: config.revision + 1, active_device_id: "new-meter" };
+  let replacement = false, requests = 0, releaseNew!: () => void;
+  const newResponse = new Promise<void>(resolve => { releaseNew = resolve; });
+  await page.addInitScript(() => {
+    class TestEventSource extends EventTarget {
+      constructor() {
+        super();
+        window.addEventListener("test-snapshot", event => {
+          this.dispatchEvent(new MessageEvent("snapshot", { data: (event as CustomEvent).detail }));
+        });
+      }
+      close() {}
+    }
+    Object.defineProperty(window, "EventSource", { value: TestEventSource });
+  });
+  await page.route("**/api/config", async route => {
+    if (replacement && route.request().method() === "GET") await route.fulfill({ json: saved });
+    else await route.continue();
+  });
+  await page.route("**/api/home-assistant/recovery", async route => {
+    requests++;
+    const newConfig = replacement;
+    if (newConfig) await newResponse;
+    const at = new Date(Date.now() - 86400000).toISOString();
+    await route.fulfill({ json: {
+      enabled: true, config_revision: newConfig ? saved.revision : config.revision,
+      recovery: {
+        state: newConfig ? "complete" : "pending", from: at, cursor: at, to: at,
+        incomplete_windows: newConfig ? 2 : 7, expired: false, error_code: null,
+        retry_at: null, worker_error: null,
+      },
+    } });
+  });
+  await page.goto("/");
+  await expect(page.locator("#ev-recovery-status")).toContainText("7 windows returned incomplete history");
+  await page.locator("#graph-auto-refresh").uncheck();
+  const end = new Date(Date.now() - 2 * 86400000), start = new Date(end.getTime() - 3600000);
+  const local = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+  await page.locator("#from").fill(local(start));
+  await page.locator("#to").fill(local(end));
+  await page.getByRole("button", { name: "Apply custom range" }).click();
+  await expect(page.locator("#window-mode")).toHaveText("Fixed window");
+  await expect(page.locator("#ev-recovery-status")).toContainText("7 windows returned incomplete history");
+  const previousRequests = requests;
+  replacement = true;
+  await page.evaluate(() => {
+    const snapshot = {
+      device_id: "new-meter", data_version: 1, reading: null,
+      health: { polling_state: "disabled", telemetry_state: "missing", storage_state: "ok" },
+      home_assistant: null,
+    };
+    window.dispatchEvent(new CustomEvent("test-snapshot", { detail: JSON.stringify(snapshot) }));
+  });
+  await expect.poll(() => requests).toBeGreaterThan(previousRequests);
+  await expect(page.locator("#ev-recovery-status")).toBeEmpty();
+  await expect(page.getByRole("button", { name: "Recover Ohme history", exact: true })).toBeDisabled();
+  releaseNew();
+  await expect(page.locator("#ev-recovery-status")).toContainText("2 windows returned incomplete history");
+});

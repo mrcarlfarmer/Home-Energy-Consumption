@@ -35,6 +35,7 @@ let evRecoveryBusy = false;
 let evStatusReady = false;
 let evRecoveryError = "";
 let evRequestId = 0;
+let evConfigEpoch = 0;
 let evPollTimer: number | undefined;
 let viewRange = { from: new Date(), to: new Date() };
 let followLatest = true;
@@ -239,7 +240,7 @@ function cleanup(): void {
   batteryRequestError = ""; batteryRequestId++;
   window.clearTimeout(batteryPollTimer); batteryPollTimer = undefined;
   evRecovery = null; evRecoveryBusy = false; evStatusReady = false; evRecoveryError = "";
-  evRequestId++;
+  evRequestId++; evConfigEpoch++;
   window.clearTimeout(evPollTimer); evPollTimer = undefined;
   window.onhashchange = null;
   stream?.close(); stream = undefined;
@@ -297,7 +298,7 @@ async function savePolling(update: { polling_enabled?: boolean; poll_interval_se
   try {
     const saved = await api<Config>("/api/config", { expected_revision: config.revision, ...update });
     if (current !== generation) return;
-    config = saved;
+    replaceConfig(saved);
   } catch (error) {
     if (current === generation) showError(error);
   } finally {
@@ -383,6 +384,15 @@ function showEVRecovery(): void {
     state?.expired ? "Some requested history expired from raw retention." : "",
     state?.worker_error ? `Storage problem: ${state.worker_error.replaceAll("_", " ")}.` : "",
   ].filter(Boolean).join(" "));
+}
+
+function replaceConfig(value: Config): void {
+  config = value;
+  evConfigEpoch++; evRequestId++;
+  window.clearTimeout(evPollTimer); evPollTimer = undefined;
+  evRecovery = null; evRecoveryBusy = false; evStatusReady = false; evRecoveryError = "";
+  showEVRecovery();
+  void refreshEVRecovery();
 }
 
 async function refreshEVRecovery(): Promise<void> {
@@ -799,8 +809,10 @@ function connect(): void {
         h.last_maintenance_at ? `Maintenance: ${new Date(h.last_maintenance_at).toLocaleString()}` : "",
       ].filter(Boolean).join(" | "));
       if (snapshot.device_id !== config.active_device_id) {
+        const current = generation, revision = config.revision;
         void api<Config>("/api/config").then(value => {
-          config = value;
+          if (current !== generation || revision !== config.revision) return;
+          replaceConfig(value);
           if (autoRefresh) { fillSettings(); return refresh(); }
           text("graph-refresh-status", "The active meter changed. Graph remains paused; refresh to load the updated settings.");
         }).catch(showError);
@@ -1125,7 +1137,7 @@ async function renderDashboard(): Promise<void> {
     }
   };
   element<HTMLButtonElement>("recover-ohme").onclick = async () => {
-    const current = generation, revision = config.revision;
+    const current = generation, revision = config.revision, epoch = evConfigEpoch;
     evRecoveryBusy = true; evRecoveryError = ""; showEVRecovery();
     evRequestId++;
     window.clearTimeout(evPollTimer); evPollTimer = undefined;
@@ -1134,23 +1146,22 @@ async function renderDashboard(): Promise<void> {
         from: viewRange.from.toISOString(), to: viewRange.to.toISOString(),
         expected_revision: revision,
       });
-      if (current !== generation) return;
-      if (revision !== config.revision) { await refreshEVRecovery(); return; }
-      evRecovery = queued; evStatusReady = true;
+      if (current !== generation || epoch !== evConfigEpoch) return;
+      evRecovery = queued;
       if (queued.state === "complete") {
         analysisDirty = true;
         if (!dailyVisible) await refresh();
       }
       await refreshEVRecovery();
     } catch (error) {
-      if (current !== generation) return;
+      if (current !== generation || epoch !== evConfigEpoch) return;
       if (error instanceof ApiError && error.status === 401) { showError(error); return; }
       evRecoveryError = `Ohme recovery request failed: ${error instanceof Error ? error.message : "Request failed"}.`;
       if (evRecovery?.state === "pending") {
         evPollTimer = window.setTimeout(() => { void refreshEVRecovery(); }, 5000);
       }
     } finally {
-      if (current === generation) { evRecoveryBusy = false; showEVRecovery(); }
+      if (current === generation && epoch === evConfigEpoch) { evRecoveryBusy = false; showEVRecovery(); }
     }
   };
   element<HTMLButtonElement>("recover-battery").onclick = async () => {
@@ -1206,11 +1217,10 @@ async function renderDashboard(): Promise<void> {
     if (foxessKey) data.foxess_api_key = foxessKey;
     if (element<HTMLInputElement>("foxess-clear-key").checked) data.foxess_api_key = null;
     try {
-      config = await api<Config>("/api/config", data);
+      replaceConfig(await api<Config>("/api/config", data));
       fillSettings(); text("test-result", "Settings saved.");
       await loadTariff();
       await loadBattery();
-      await refreshEVRecovery();
       await refresh();
     } catch (error) { showError(error); }
   };
