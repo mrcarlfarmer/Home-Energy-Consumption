@@ -110,6 +110,30 @@ no inverter controls are used.
 
 ## Historical gap recovery
 
+`POST /api/home-assistant/recovery` accepts `expected_revision`, RFC3339 `from`
+and `to`, returning 202 with `state`, `from`, `cursor`, `to`,
+`incomplete_windows`, `expired`, `error_code`, `retry_at` and `worker_error`.
+`GET /api/home-assistant/recovery` returns `enabled`, `config_revision` and
+`recovery` (null before a request), scoped to the configured URL, power entity
+and active meter. Normal session, CSRF and Origin protections apply.
+Ohme collection must be enabled with an active meter; Octopus polling is not
+required. Revision conflicts return 409, disabled collection or invalid ranges
+return 422, and storage pressure returns 507.
+
+Requests must fall within raw retention and span at most 31 days. The newest
+three minutes are excluded and a start within one minute of the retention
+cutoff is clipped. Pending or paused work is merged. A separate persisted worker
+requests Home Assistant Recorder history in fifteen-minute chunks, with a
+fifteen-second pause between requests. Temporary errors back off across
+restarts; permanent errors pause until another request. Disabling collection
+retains work for re-enabling. Recovery does not depend on fresh current power.
+Data and progress commit together, and source/settings changes invalidate
+in-flight writes. Unavailable responses do not erase retained known power.
+`incomplete_windows` counts queried windows containing unavailable evidence,
+not necessarily remaining gaps. Completion means the pass finished, not that
+Home Assistant retained every record. No Ohme cloud session import or invented
+power readings are used.
+
 `POST /api/recovery` accepts `expected_revision`, `device_id`, RFC3339 `from`
 and `to`, and returns 202 with `device_id`, actual queued `from`/`to`, and
 `state:"pending"`. It requires the authenticated session/CSRF/Origin protections

@@ -7,8 +7,9 @@ import httpx
 import pytest
 from app.analytics.intervals import ev_exclusion_intervals, integrate_without_ev
 from app.analytics.service import Analytics
-from app.db.store import Store
+from app.db.store import Conflict, Store
 from app.ev_collector import EVCollector
+from app.ev_recovery import EVRecovery
 from app.home_assistant import HomeAssistant, HomeAssistantError, ev_source, power
 from app.main import create_app
 from app.models import ConfigUpdate, EVInterval, Reading, iso, now_us, timestamp_us
@@ -18,6 +19,274 @@ from conftest import DEVICE
 from pydantic import SecretStr, ValidationError
 
 ENTITY = "sensor.ohme_home_pro_power"
+
+
+async def test_requested_ohme_recovery_resumes_and_preserves_known_power(store: Store) -> None:
+    config = await configure(store)
+    start = now_us() - 3 * DAY_US
+    middle, end = start + 900_000_000, start + 1800_000_000
+    await store.save_ev_history(
+        config,
+        middle,
+        end,
+        [
+            EVInterval(middle, middle + 60_000_000, 7000_000),
+            EVInterval(middle + 60_000_000, end, None),
+        ],
+    )
+    calls: list[str] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.startswith("/api/history/period/")
+        calls.append(request.url.path)
+        return httpx.Response(200, json=[[state(start, "7")]] if len(calls) == 1 else [])
+
+    client = HomeAssistant(httpx.AsyncClient(transport=httpx.MockTransport(upstream)))
+    try:
+        recovery = EVRecovery(store, client)
+        queued = await recovery.request(start, end, config["revision"])
+        assert queued["state"] == "pending"
+        pending = await recovery.state(config)
+        assert pending is not None
+        await recovery.process_chunk(config, pending)
+        assert timestamp_us((await recovery.status(config))["cursor"]) == middle
+        # Persisted explicit recovery is separate from the automatic lookback cursor.
+        assert await store.ev_cursor(ev_source(config)) is None
+        path = store.path
+        await store.close()
+        await store.open()
+        assert store.path == path
+        recovery = EVRecovery(store, client)
+        pending = await recovery.state(config)
+        assert pending is not None and pending["cursor_us"] == middle
+        await recovery.process_chunk(config, pending)
+        complete = await recovery.status(config)
+        assert complete is not None and complete["state"] == "complete"
+        assert complete["incomplete_windows"] == 1
+        async with store.read() as conn:
+            rows = await store.ev_rows(conn, ev_source(config), start, end)
+        assert rows == [
+            EVInterval(start, middle, 7000_000),
+            EVInterval(middle, middle + 60_000_000, 7000_000),
+            EVInterval(middle + 60_000_000, end, None),
+        ]
+        assert len(calls) == 2
+    finally:
+        await client.close()
+
+
+async def test_ohme_recovery_rejects_obsolete_inflight_chunks(store: Store) -> None:
+    config = await configure(store)
+    start, end = now_us() - DAY_US, now_us() - DAY_US + 900_000_000
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def upstream(request: httpx.Request) -> httpx.Response:
+        entered.set()
+        await release.wait()
+        return httpx.Response(200, json=[[state(start, "7")]])
+
+    client = HomeAssistant(httpx.AsyncClient(transport=httpx.MockTransport(upstream)))
+    recovery = EVRecovery(store, client)
+    try:
+        await recovery.request(start, end, config["revision"])
+        pending = await recovery.state(config)
+        assert pending is not None
+        task = asyncio.create_task(recovery.process_chunk(config, pending))
+        await asyncio.wait_for(entered.wait(), 2)
+        await recovery.request(start - 900_000_000, end, config["revision"])
+        release.set()
+        await task
+        assert (await recovery.state(config))["cursor_us"] == start - 900_000_000
+        async with store.read() as conn:
+            assert await store.ev_rows(conn, ev_source(config), start, end) == []
+        # Even a cursor-matching chunk cannot commit after a configuration change.
+        pending = await recovery.state(config)
+        await store.save_config(
+            ConfigUpdate(expected_revision=config["revision"], home_assistant_enabled=False)
+        )
+        await recovery.process_chunk(config, pending)
+        async with store.read() as conn:
+            assert await store.ev_rows(conn, ev_source(config), start - 900_000_000, end) == []
+    finally:
+        release.set()
+        await client.close()
+
+
+@pytest.mark.parametrize("status,retryable", [(503, True), (401, False)])
+async def test_ohme_recovery_worker_persists_failures(
+    store: Store, status: int, retryable: bool
+) -> None:
+    config = await configure(store)
+    start = now_us() - DAY_US
+    client = HomeAssistant(
+        httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(status)))
+    )
+    recovery = EVRecovery(store, client)
+    await recovery.request(start, start + 900_000_000, config["revision"])
+    worker = asyncio.create_task(recovery.run())
+    try:
+        async with asyncio.timeout(3):
+            while True:
+                current = await recovery.status(config)
+                if current is not None and current["error_code"]:
+                    break
+                await asyncio.sleep(0.01)
+        assert current["state"] == ("pending" if retryable else "paused")
+        assert (current["retry_at"] is not None) == retryable
+        assert timestamp_us(current["cursor"]) == start
+        assert not worker.done()
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+        restored = EVRecovery(store, client)
+        assert await restored.status(config) == current
+        if not retryable:
+            assert (await restored.request(start, start + 900_000_000, config["revision"]))[
+                "error_code"
+            ] is None
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+        await client.close()
+
+
+async def test_ohme_recovery_range_and_retention_limits(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = await configure(store)
+    at = now_us()
+    monkeypatch.setattr("app.ev_recovery.now_us", lambda: at)
+    client = HomeAssistant(
+        httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=[])))
+    )
+    recovery = EVRecovery(store, client)
+    try:
+        with pytest.raises(Conflict):
+            await recovery.request(at - DAY_US, at, config["revision"] - 1)
+        with pytest.raises(ValueError):
+            await recovery.request(at - 32 * DAY_US, at, config["revision"])
+        with pytest.raises(ValueError):
+            await recovery.request(at - 60_000_000, at, config["revision"])
+        cutoff = at - store.policy.raw_days * DAY_US
+        queued = await recovery.request(cutoff - 30_000_000, at, config["revision"])
+        assert queued["expired"] and timestamp_us(queued["from"]) == cutoff
+        assert timestamp_us(queued["to"]) == at - 180_000_000
+        pending = await recovery.state(config)
+        assert pending is not None
+        monkeypatch.setattr("app.db.store.now_us", lambda: at + 60_000_000)
+        await recovery.process_chunk(config, pending)
+        async with store.read() as conn:
+            rows = await store.ev_rows(conn, ev_source(config), cutoff, cutoff + 900_000_000)
+        assert rows and rows[0].start == cutoff + 60_000_000
+    finally:
+        await client.close()
+
+
+async def test_ohme_recovery_api_is_independent_and_protected(tmp_path: Path) -> None:
+    app = create_app(
+        Settings(
+            database=tmp_path / "ohme.sqlite3",
+            auth_required=False,
+            secure=False,
+            start_workers=False,
+            allowed_hosts=("testserver",),
+            allowed_origins=("http://testserver",),
+        )
+    )
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+            headers={"Origin": "http://testserver"},
+        ) as client,
+    ):
+        at = now_us()
+        payload = {"expected_revision": 1, "from": iso(at - 2 * DAY_US), "to": iso(at)}
+        assert (await client.post("/api/home-assistant/recovery", json=payload)).status_code == 403
+        client.headers["X-CSRF-Token"] = (await client.get("/api/auth/session")).json()[
+            "csrf_token"
+        ]
+        assert (await client.post("/api/home-assistant/recovery", json=payload)).status_code == 422
+        saved = await client.post(
+            "/api/config",
+            json={
+                "expected_revision": 1,
+                "account_number": "A-TEST",
+                "active_device_id": DEVICE,
+                "home_assistant_url": "http://ha",
+                "home_assistant_entity": ENTITY,
+                "home_assistant_token": "fixture-token",
+                "home_assistant_enabled": True,
+                "polling_enabled": False,
+            },
+        )
+        assert saved.status_code == 200
+        assert (await client.post("/api/home-assistant/recovery", json=payload)).status_code == 409
+        payload["expected_revision"] = saved.json()["revision"]
+        requested_at = now_us()
+        response = await client.post("/api/home-assistant/recovery", json=payload)
+        assert response.status_code == 202
+        assert (
+            requested_at - 180_000_000
+            <= timestamp_us(response.json()["to"])
+            <= now_us() - 180_000_000
+        )
+        status = (await client.get("/api/home-assistant/recovery")).json()
+        assert status["recovery"] == response.json()
+        assert "fixture-token" not in response.text
+        assert not (await client.get("/api/config")).json()["polling_enabled"]
+        async with app.state.store.read() as conn:
+            async with conn.execute("SELECT COUNT(*) FROM recovery_state") as cur:
+                assert (await cur.fetchone())[0] == 0
+
+
+async def test_ohme_recovery_lifecycle_runs_despite_stale_live_power(tmp_path: Path) -> None:
+    start = now_us() - 2 * DAY_US
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/api/history/period/"):
+            return httpx.Response(200, json=[[state(start, "7")]])
+        if request.url.path.startswith("/api/states/"):
+            return httpx.Response(200, json=state(start, "7"))
+        return httpx.Response(401)
+
+    app = create_app(
+        Settings(
+            database=tmp_path / "worker.sqlite3",
+            auth_required=False,
+            secure=False,
+            start_workers=True,
+            allowed_hosts=("testserver",),
+        ),
+        home_client=HomeAssistant(httpx.AsyncClient(transport=httpx.MockTransport(upstream))),
+    )
+    async with app.router.lifespan_context(app):
+        store = app.state.store
+        await store.save_config(
+            ConfigUpdate(
+                expected_revision=1,
+                account_number="A-TEST",
+                active_device_id=DEVICE,
+                home_assistant_url="http://ha",
+                home_assistant_entity=ENTITY,
+                home_assistant_token=SecretStr("fixture-token"),
+                home_assistant_enabled=True,
+            )
+        )
+        config = await store.config()
+        await app.state.ev_collector.reconfigure()
+        recovery = app.state.ev_recovery
+        await recovery.request(start, start + 900_000_000, config["revision"])
+        async with asyncio.timeout(3):
+            while True:
+                if (await recovery.status(config))["state"] == "complete":
+                    break
+                await asyncio.sleep(0.01)
+        async with store.read() as conn:
+            rows = await store.ev_rows(conn, ev_source(config), start, start + 900_000_000)
+        assert rows == [EVInterval(start, start + 900_000_000, 7000_000)]
+        assert not (await store.config())["polling_enabled"]
+        assert not app.state.fatal
 
 
 async def configure(store: Store) -> dict[str, Any]:

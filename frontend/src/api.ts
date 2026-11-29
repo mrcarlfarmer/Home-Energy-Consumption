@@ -34,6 +34,11 @@ export interface BatteryRecovery {
   error_code: string | null; retry_at: string | null; last_attempt_at: string | null;
   worker_error: string | null;
 }
+export interface EVRecovery {
+  state: "pending" | "paused" | "complete"; from: string; cursor: string; to: string;
+  incomplete_windows: number; expired: boolean; error_code: string | null;
+  retry_at: string | null; worker_error: string | null;
+}
 export interface BatteryData {
   enabled: boolean; config_revision: number;
   health: { state: string; error_code: string | null; reported_at: string | null };

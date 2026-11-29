@@ -1,4 +1,4 @@
-import { api, ApiError, authenticationRequired, BatteryData, BatteryRecovery, Config, DailyPeaks, Device, History, RecoveryStatus, session, Snapshot, StorageStatus, Summary, TariffStatus } from "./api";
+import { api, ApiError, authenticationRequired, BatteryData, BatteryRecovery, Config, DailyPeaks, Device, EVRecovery, History, RecoveryStatus, session, Snapshot, StorageStatus, Summary, TariffStatus } from "./api";
 import { DemandChart } from "./charts";
 import { DailyPage, dayLink } from "./daily";
 import "./styles.css";
@@ -30,6 +30,12 @@ let batteryStatusReady = false;
 let batteryRequestError = "";
 let batteryRequestId = 0;
 let batteryPollTimer: number | undefined;
+let evRecovery: EVRecovery | null = null;
+let evRecoveryBusy = false;
+let evStatusReady = false;
+let evRecoveryError = "";
+let evRequestId = 0;
+let evPollTimer: number | undefined;
 let viewRange = { from: new Date(), to: new Date() };
 let followLatest = true;
 let autoRefresh = true;
@@ -79,6 +85,7 @@ function fillRecovery(): void {
     : !recoveryRange || recoveryRange.device_id !== config.active_device_id
       ? "Select the active meter and a range within retained raw history (at most 31 days) to recover readings."
       : "Retries missing Octopus readings in this range, excluding the newest three minutes. Live collection continues. Older data may be unavailable; missing Ohme history is not recovered here.");
+  showEVRecovery();
 }
 
 type RecoveryDisplayState = "idle" | "requesting" | "queued" | "running" | "waiting" | "paused" | "complete" | "incomplete" | "error" | "disconnected";
@@ -231,6 +238,9 @@ function cleanup(): void {
   batteryRecovery = null; batteryRecoveryBusy = false; batteryStatusReady = false;
   batteryRequestError = ""; batteryRequestId++;
   window.clearTimeout(batteryPollTimer); batteryPollTimer = undefined;
+  evRecovery = null; evRecoveryBusy = false; evStatusReady = false; evRecoveryError = "";
+  evRequestId++;
+  window.clearTimeout(evPollTimer); evPollTimer = undefined;
   window.onhashchange = null;
   stream?.close(); stream = undefined;
   chart?.destroy(); chart = undefined;
@@ -352,6 +362,66 @@ function showBatteryRecovery(): void {
   text("battery-recovery-status", [batteryRequestError, message, ...details].filter(Boolean).join(" "));
 }
 
+function showEVRecovery(): void {
+  element("ev-recovery-controls").hidden = !config.home_assistant_enabled;
+  const button = element<HTMLButtonElement>("recover-ohme");
+  button.disabled = !config.home_assistant_enabled || !evStatusReady || evRecoveryBusy
+    || evRecovery?.state === "pending" || !recoveryRange
+    || recoveryRange.device_id !== config.active_device_id;
+  button.setAttribute("aria-busy", String(evRecoveryBusy || evRecovery?.state === "pending"));
+  const state = evRecovery;
+  let message = "";
+  if (evRecoveryBusy) message = "Requesting Ohme history...";
+  else if (state?.state === "pending") message = state.error_code
+    ? `Ohme recovery is waiting: ${state.error_code.replaceAll("_", " ")}.${state.retry_at ? ` Retry after ${new Date(state.retry_at).toLocaleString()}.` : ""}`
+    : "Ohme recovery is queued or running; live collection continues.";
+  else if (state?.state === "paused") message = `Ohme recovery paused: ${(state.error_code ?? "unknown error").replaceAll("_", " ")}. Correct settings and request recovery again.`;
+  else if (state?.state === "complete") message = "Ohme history pass finished. Missing Home Assistant records remain gaps.";
+  text("ev-recovery-status", [
+    evRecoveryError, message,
+    state ? `Checked through ${new Date(state.cursor).toLocaleString()} of ${new Date(state.to).toLocaleString()}. ${number(state.incomplete_windows, 0)} windows returned incomplete history.` : "",
+    state?.expired ? "Some requested history expired from raw retention." : "",
+    state?.worker_error ? `Storage problem: ${state.worker_error.replaceAll("_", " ")}.` : "",
+  ].filter(Boolean).join(" "));
+}
+
+async function refreshEVRecovery(): Promise<void> {
+  const current = generation, request = ++evRequestId, revision = config.revision;
+  window.clearTimeout(evPollTimer); evPollTimer = undefined;
+  if (!config.home_assistant_enabled) {
+    evRecovery = null; evStatusReady = false; evRecoveryError = "";
+    showEVRecovery();
+    return;
+  }
+  try {
+    const data = await api<{ enabled: boolean; config_revision: number; recovery: EVRecovery | null }>("/api/home-assistant/recovery");
+    if (current !== generation || request !== evRequestId) return;
+    if (revision !== config.revision) { await refreshEVRecovery(); return; }
+    if (data.config_revision !== config.revision) {
+      evStatusReady = false;
+      evRecoveryError = "Settings changed in another session. Reload before using Ohme recovery.";
+      showEVRecovery();
+      return;
+    }
+    const finished = evRecovery?.state === "pending" && data.recovery?.state === "complete";
+    evRecovery = data.recovery; evStatusReady = true; evRecoveryError = "";
+    showEVRecovery();
+    if (finished) {
+      analysisDirty = true;
+      if (!dailyVisible) await refresh();
+    }
+  } catch (error) {
+    if (current !== generation || request !== evRequestId) return;
+    if (error instanceof ApiError && error.status === 401) { showError(error); return; }
+    evStatusReady = false;
+    evRecoveryError = `Ohme recovery status unavailable: ${error instanceof Error ? error.message : "Request failed"}.`;
+    showEVRecovery();
+  }
+  if (current === generation && request === evRequestId && (evRecovery?.state === "pending" || !evStatusReady)) {
+    evPollTimer = window.setTimeout(() => { void refreshEVRecovery(); }, 5000);
+  }
+}
+
 function scheduleBatteryRecovery(): void {
   window.clearTimeout(batteryPollTimer);
   batteryPollTimer = batteryRecovery?.state === "pending"
@@ -471,6 +541,7 @@ function setWindow(from: Date, to: Date): void {
     to.getTime() + (to.getTime() - from.getTime()) > Date.now();
   text("window-mode", followLatest ? "Latest window" : "Fixed window");
   void loadBattery();
+  void refreshEVRecovery();
 }
 function setRange(minutes: number): void {
   selectedMinutes = minutes;
@@ -925,6 +996,10 @@ async function renderDashboard(): Promise<void> {
     <div id="recovery-feedback" class="recovery-feedback" role="status" aria-live="polite" aria-atomic="true" hidden>
     <div class="recovery-heading"><span id="recovery-spinner" class="recovery-spinner" aria-hidden="true" hidden></span><strong id="recovery-state"></strong></div>
     <p id="recovery-status" class="note"></p></div>
+    <div id="ev-recovery-controls" hidden>
+    <button id="recover-ohme" class="secondary" type="button" aria-describedby="ev-recovery-help ev-recovery-status" disabled>Recover Ohme history</button>
+    <p id="ev-recovery-help" class="note">Requests recorded Ohme power from Home Assistant for the selected window, within raw retention and at most 31 days. The newest three minutes are excluded. Home Assistant must still retain the records; purged or unrecorded history cannot be restored. Live collection continues independently.</p>
+    <p id="ev-recovery-status" class="note" role="status" aria-live="polite"></p></div>
     <div id="battery-recovery-controls" hidden>
     <button id="recover-battery" class="secondary" type="button" aria-describedby="battery-recovery-help battery-recovery-status" disabled>Recover battery history</button>
     <p id="battery-recovery-help" class="note">Requests available FoxESS samples for the selected window (within raw retention and at most 31 days), independently of Octopus recovery. The newest three minutes are excluded. History may be incomplete and shares the FoxESS API allowance.</p>
@@ -1049,6 +1124,35 @@ async function renderDashboard(): Promise<void> {
       if (current === generation) { recoveryBusy = false; fillRecovery(); }
     }
   };
+  element<HTMLButtonElement>("recover-ohme").onclick = async () => {
+    const current = generation, revision = config.revision;
+    evRecoveryBusy = true; evRecoveryError = ""; showEVRecovery();
+    evRequestId++;
+    window.clearTimeout(evPollTimer); evPollTimer = undefined;
+    try {
+      const queued = await api<EVRecovery>("/api/home-assistant/recovery", {
+        from: viewRange.from.toISOString(), to: viewRange.to.toISOString(),
+        expected_revision: revision,
+      });
+      if (current !== generation) return;
+      if (revision !== config.revision) { await refreshEVRecovery(); return; }
+      evRecovery = queued; evStatusReady = true;
+      if (queued.state === "complete") {
+        analysisDirty = true;
+        if (!dailyVisible) await refresh();
+      }
+      await refreshEVRecovery();
+    } catch (error) {
+      if (current !== generation) return;
+      if (error instanceof ApiError && error.status === 401) { showError(error); return; }
+      evRecoveryError = `Ohme recovery request failed: ${error instanceof Error ? error.message : "Request failed"}.`;
+      if (evRecovery?.state === "pending") {
+        evPollTimer = window.setTimeout(() => { void refreshEVRecovery(); }, 5000);
+      }
+    } finally {
+      if (current === generation) { evRecoveryBusy = false; showEVRecovery(); }
+    }
+  };
   element<HTMLButtonElement>("recover-battery").onclick = async () => {
     const current = generation;
     batteryRecoveryBusy = true; batteryRequestError = ""; showBatteryRecovery();
@@ -1106,6 +1210,7 @@ async function renderDashboard(): Promise<void> {
       fillSettings(); text("test-result", "Settings saved.");
       await loadTariff();
       await loadBattery();
+      await refreshEVRecovery();
       await refresh();
     } catch (error) { showError(error); }
   };

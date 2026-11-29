@@ -258,6 +258,13 @@ class BatteryRecoveryRequest(BaseModel):
     to: str = Field(max_length=64)
 
 
+class EVRecoveryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=1)
+    from_: str = Field(alias="from", max_length=64)
+    to: str = Field(max_length=64)
+
+
 @dataclass(frozen=True)
 class EVInterval:
     start: int

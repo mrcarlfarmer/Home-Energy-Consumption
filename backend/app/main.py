@@ -41,12 +41,14 @@ from app.battery_recovery import BatteryRecovery
 from app.db.store import Conflict, Store, one
 from app.diagnostics import Diagnostics
 from app.ev_collector import EVCollector
+from app.ev_recovery import EVRecovery
 from app.foxess import FoxESS
 from app.home_assistant import HomeAssistant, HomeAssistantError
 from app.kraken import Kraken, KrakenError
 from app.models import (
     BatteryRecoveryRequest,
     ConfigUpdate,
+    EVRecoveryRequest,
     HomeAssistantTest,
     Login,
     Reading,
@@ -164,6 +166,7 @@ def create_app(
     poller, analytics = Poller(store, kraken, hub), Analytics(store)
     home_assistant = home_client or HomeAssistant()
     ev_collector = EVCollector(store, home_assistant, poller.publish)
+    ev_recovery = EVRecovery(store, home_assistant)
     tariff_pricing = TariffPricing(store, kraken, poller.publish)
     foxess = FoxESS()
     battery_collector = BatteryCollector(store, foxess)
@@ -227,6 +230,7 @@ def create_app(
                         asyncio.create_task(poller.health_timer()),
                         asyncio.create_task(ev_collector.run()),
                         asyncio.create_task(ev_collector.run_live()),
+                        asyncio.create_task(ev_recovery.run()),
                         asyncio.create_task(tariff_pricing.run()),
                         asyncio.create_task(battery_collector.run()),
                         asyncio.create_task(battery_recovery.run()),
@@ -262,6 +266,7 @@ def create_app(
     )
     app.state.store, app.state.poller, app.state.hub = store, poller, hub
     app.state.ev_collector = ev_collector
+    app.state.ev_recovery = ev_recovery
     app.state.tariff_pricing = tariff_pricing
     app.state.battery_collector = battery_collector
     app.state.battery_recovery = battery_recovery
@@ -372,10 +377,36 @@ def create_app(
             raise Problem(422, "invalid_config", str(exc)) from exc
         await poller.reconfigure()
         await ev_collector.reconfigure()
+        ev_recovery.reconfigure()
         await tariff_pricing.reconfigure()
         battery_collector.reconfigure()
         battery_recovery.reconfigure()
         return await store.public_config()
+
+    @app.get("/api/home-assistant/recovery")
+    async def ev_recovery_status(session: SessionDep) -> dict[str, Any]:
+        config = await store.config()
+        return {
+            "enabled": bool(config["home_assistant_enabled"]),
+            "config_revision": config["revision"],
+            "recovery": await ev_recovery.status(config),
+        }
+
+    @app.post("/api/home-assistant/recovery", status_code=202)
+    async def request_ev_recovery(
+        data: EVRecoveryRequest, session: SessionDep
+    ) -> dict[str, Any]:
+        try:
+            start, end = bounds(data.from_, data.to)
+            if (await store.capacity())["storage_paused"]:
+                raise StoragePressure("Storage capacity exhausted")
+            return await ev_recovery.request(start, end, data.expected_revision)
+        except Conflict as exc:
+            raise Problem(409, "config_conflict", str(exc)) from exc
+        except (ValueError, OverflowError) as exc:
+            raise Problem(422, "invalid_ev_recovery_range", str(exc)) from exc
+        except StoragePressure as exc:
+            raise Problem(507, "storage_limit_reached", str(exc)) from exc
 
     @app.get("/api/battery")
     async def battery_data(

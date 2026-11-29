@@ -97,3 +97,53 @@ test("Home Assistant freshness permission failures explain how to recover", asyn
     "verify the Home Assistant token and administrator access, then save settings",
   );
 });
+
+test("Ohme recovery uses the selected window and reports incomplete history", async ({ page }) => {
+  const config = await (await page.request.get("/api/config")).json();
+  type Recovery = {
+    state: "pending" | "complete"; from: string; cursor: string; to: string;
+    incomplete_windows: number; expired: boolean; error_code: null;
+    retry_at: null; worker_error: null;
+  };
+  let recovery: Recovery | null = null;
+  let requested: { from: string; to: string; expected_revision: number } | undefined;
+  let meterRequests = 0;
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/recovery" && request.method() === "POST") meterRequests++;
+  });
+  await page.route("**/api/home-assistant/recovery", async route => {
+    if (route.request().method() === "POST") {
+      requested = route.request().postDataJSON();
+      recovery = {
+        state: "pending", from: requested!.from, cursor: requested!.from, to: requested!.to,
+        incomplete_windows: 0, expired: false, error_code: null, retry_at: null, worker_error: null,
+      };
+      await route.fulfill({ status: 202, json: recovery });
+    } else {
+      await route.fulfill({ json: { enabled: true, config_revision: config.revision, recovery } });
+    }
+  });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Recover Ohme history", exact: true })).toBeEnabled();
+  const end = new Date(Date.now() - 2 * 86400000), start = new Date(end.getTime() - 3600000);
+  const local = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+  await page.locator("#from").fill(local(start));
+  await page.locator("#to").fill(local(end));
+  await page.getByRole("button", { name: "Apply custom range" }).click();
+  await expect(page.getByRole("button", { name: "Recover Ohme history", exact: true })).toBeEnabled();
+  const from = await page.locator("#from").inputValue(), to = await page.locator("#to").inputValue();
+  await page.getByRole("button", { name: "Recover Ohme history", exact: true }).click();
+  await expect(page.locator("#ev-recovery-status")).toContainText("queued or running");
+  expect(requested).toEqual({
+    from: new Date(from).toISOString(), to: new Date(to).toISOString(), expected_revision: config.revision,
+  });
+  await expect(page.getByRole("button", { name: "Recover Ohme history", exact: true })).toBeDisabled();
+  recovery = { ...recovery!, state: "complete", cursor: recovery!.to, incomplete_windows: 1 };
+  await expect(page.locator("#ev-recovery-status")).toContainText("Missing Home Assistant records remain gaps", { timeout: 10000 });
+  await expect(page.locator("#ev-recovery-status")).toContainText("1 windows returned incomplete history");
+  await expect(page.getByRole("button", { name: "Recover Ohme history", exact: true })).toBeEnabled();
+  expect(meterRequests).toBe(0);
+  expect(errors).toEqual([]);
+});
