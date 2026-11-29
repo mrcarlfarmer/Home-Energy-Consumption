@@ -190,6 +190,17 @@ in fifteen-minute chunks. Initial lookback uses `APP_RECOVERY_LOOKBACK_DAYS`
 retention. Watch collection health and joint coverage while backfill progresses.
 No charging controls or Home Assistant mutations are issued.
 
+To retry a logging gap or request an older retained period, select the dates in
+the overview and choose **Recover Ohme history**. This requests Home Assistant
+Recorder power history independently of Octopus recovery, without requiring
+meter polling. Progress and retries persist across restarts; requests are limited
+to raw retention (normally 30 days), at most 31 days, excluding the newest three
+minutes. Existing recorded power is preserved when Recorder returns missing or
+unavailable history. A finished pass does not guarantee complete coverage:
+purged records or periods Home Assistant never recorded cannot be restored.
+Increasing the initial lookback does not rewind an existing recovery cursor;
+use this action to explicitly retry an older range.
+
 With collection enabled, the overview's **EV charger** card finds the official
 Ohme status sensor on the same Home Assistant device as the configured power
 sensor. It uses an administrator token to read status and call the read-only

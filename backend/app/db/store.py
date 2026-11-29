@@ -108,6 +108,7 @@ class Store:
                         "011_reliable_collection.sql",
                         "012_battery.sql",
                         "013_battery_recovery.sql",
+                        "014_ev_recovery.sql",
                     )
                     if version > len(migrations):
                         raise RuntimeError("Database schema is newer than this application")
@@ -834,6 +835,7 @@ class Store:
         intervals: list[EVInterval],
         *,
         cursor: int | None = None,
+        recovery_cursor: int | None = None,
     ) -> int:
         if (
             not 0 <= start < end <= start + 900_000_000
@@ -849,12 +851,60 @@ class Store:
             saved = dict(await one(conn, "SELECT * FROM app_config WHERE singleton=1"))
             if saved["revision"] != config["revision"] or not saved["home_assistant_enabled"]:
                 return 0
+            if recovery_cursor is not None:
+                async with conn.execute(
+                    "SELECT cursor_us,status FROM ev_recovery_state WHERE source=?", (source,)
+                ) as cur:
+                    recovery = await cur.fetchone()
+                if not recovery or recovery[0] != recovery_cursor or recovery[1] != "pending":
+                    return 0
+                cutoff = max(0, now_us() - self.policy.raw_days * DAY_US)
+                if cutoff > start:
+                    start = min(cutoff, end)
+                    if start == end:
+                        await conn.execute(
+                            "UPDATE ev_recovery_state SET cursor_us=?,expired=1,"
+                            "status=CASE WHEN ?>=target_us THEN 'complete' ELSE 'pending' END,"
+                            "error_code=NULL,retry_at_us=NULL,attempts=0 WHERE source=?",
+                            (end, end, source),
+                        )
+                        return 0
+                    intervals = [
+                        EVInterval(max(start, row.start), row.end, row.power_mw)
+                        for row in intervals
+                        if row.end > start
+                    ]
             async with conn.execute(
                 "SELECT start_us,end_us,power_mw FROM ev_intervals "
                 "WHERE source=? AND start_us<? AND end_us>? ORDER BY start_us",
                 (source, end, start),
             ) as cur:
                 old = await cur.fetchall()
+            incomplete = any(row.power_mw is None for row in intervals)
+            # Purged or unavailable Recorder history must not erase retained evidence.
+            prior = [EVInterval(max(start, row[0]), min(end, row[1]), row[2]) for row in old]
+            boundaries = sorted(
+                {start, end} | {t for row in intervals + prior for t in (row.start, row.end)}
+            )
+            merged: list[EVInterval] = []
+            new_index = old_index = 0
+            for left, right in zip(boundaries, boundaries[1:], strict=False):
+                while intervals[new_index].end <= left:
+                    new_index += 1
+                while old_index < len(prior) and prior[old_index].end <= left:
+                    old_index += 1
+                value = intervals[new_index].power_mw
+                if (
+                    value is None
+                    and old_index < len(prior)
+                    and prior[old_index].start <= left < prior[old_index].end
+                ):
+                    value = prior[old_index].power_mw
+                if merged and merged[-1].power_mw == value:
+                    merged[-1] = EVInterval(merged[-1].start, right, value)
+                else:
+                    merged.append(EVInterval(left, right, value))
+            intervals = merged
             changed = [
                 EVInterval(max(start, row[0]), min(end, row[1]), row[2]) for row in old
             ] != intervals
@@ -881,6 +931,14 @@ class Store:
                     "INSERT INTO ev_sync VALUES(?,?,?) ON CONFLICT(source) "
                     "DO UPDATE SET cursor_us=MAX(cursor_us,excluded.cursor_us)",
                     (source, device, cursor),
+                )
+            if recovery_cursor is not None:
+                await conn.execute(
+                    "UPDATE ev_recovery_state SET cursor_us=?,"
+                    "status=CASE WHEN ?>=target_us THEN 'complete' ELSE 'pending' END,"
+                    "incomplete_windows=incomplete_windows+?,expired=MAX(expired,?),"
+                    "error_code=NULL,retry_at_us=NULL,attempts=0 WHERE source=?",
+                    (end, end, int(incomplete), int(start > recovery_cursor), source),
                 )
             return len(intervals) if changed else 0
 
