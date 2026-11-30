@@ -1,6 +1,34 @@
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 
+test("live demand readings share emphasis and stack on narrow screens", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("http://127.0.0.1:8766/");
+  await expect(page.locator("#demand")).toHaveText("4");
+  await expect(page.locator("#hero-direction")).toHaveText("Import");
+  await expect(page.locator("#hero-headroom")).toHaveText("2 kW");
+  await expect(page.locator("#hero-load-pct")).toHaveText("66.7% of Ref");
+  const metrics = page.locator(".hero-metric");
+  await expect(metrics).toHaveCount(3);
+  const sizes = await page.locator(".hero-value").evaluateAll(values =>
+    values.map(value => getComputedStyle(value).fontSize));
+  expect(new Set(sizes).size).toBe(1);
+  const desktop = await Promise.all((await metrics.all()).map(metric => metric.boundingBox()));
+  expect(desktop[0]!.y).toBe(desktop[1]!.y);
+  expect(desktop[1]!.y).toBe(desktop[2]!.y);
+  expect(desktop[0]!.x).toBeLessThan(desktop[1]!.x);
+  expect(desktop[1]!.x).toBeLessThan(desktop[2]!.x);
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  const mobile = await Promise.all((await metrics.all()).map(metric => metric.boundingBox()));
+  expect(mobile[0]!.y + mobile[0]!.height).toBeLessThanOrEqual(mobile[1]!.y);
+  expect(mobile[1]!.y + mobile[1]!.height).toBeLessThanOrEqual(mobile[2]!.y);
+  for (const bounds of mobile) {
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(375);
+  }
+});
+
 test("login, real SSE, charts, configuration and logout", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));

@@ -442,10 +442,15 @@ function scheduleBatteryRecovery(): void {
     : undefined;
 }
 
+function setHeroBatteryDraw(value: number | null | undefined): void {
+  text("hero-battery-value", value == null ? "--" : number(value));
+  text("hero-battery-unit", value == null ? "" : "W");
+}
+
 function clearBatteryDisplay(): void {
   chart?.setBattery();
   for (const id of ["battery-soc", "battery-charge", "battery-discharge", "battery-export"]) text(id, "Unavailable");
-  text("hero-battery-draw", "--");
+  setHeroBatteryDraw(null);
   text("battery-history-note", "Battery samples for the selected window are unavailable.");
   element<HTMLTableSectionElement>("battery-readings").replaceChildren();
 }
@@ -534,7 +539,7 @@ async function loadBattery(): Promise<void> {
   if (!config.foxess_enabled) {
     chart?.setBattery();
     batteryRecovery = null; batteryStatusReady = false; batteryRequestError = "";
-    text("hero-battery-draw", "--");
+    setHeroBatteryDraw(null);
     showBatteryRecovery();
     return;
   }
@@ -554,7 +559,7 @@ async function loadBattery(): Promise<void> {
     text("battery-charge", format(latest?.charge_w, "W"));
     text("battery-discharge", format(latest?.discharge_w, "W"));
     text("battery-export", format(latest?.export_w, "W"));
-    text("hero-battery-draw", latest?.discharge_w == null ? "--" : `${number(latest.discharge_w)} W`);
+    setHeroBatteryDraw(latest?.discharge_w);
     text("battery-history-note", [
       `${number(data.readings.length, 0)} ${data.readings.length === 1 ? "sample" : "samples"} in the selected window: ${new Date(data.from).toLocaleString()} to ${new Date(data.to).toLocaleString()}.`,
       data.truncated ? "Only the newest 5,000 samples are shown; select a shorter window." : "",
@@ -818,7 +823,6 @@ function connect(): void {
         ? `${number((6000 - Math.max(0, demand)) / 1000)} kW`
         : `0 kW (+${number((demand - 6000) / 1000)} kW)`);
       text("hero-direction", demand === null ? "--" : demand < 0 ? "Export" : "Import");
-      text("capacity-meta", demand === null ? "6.00 kW Reference" : `6.00 kW Reference (${number(Math.max(0, demand) / 60, 1)}% Used)`);
       const fill = element("capacity-fill");
       fill.style.width = demand === null ? "0%" : `${Math.min(100, Math.max(0, demand) / 60)}%`;
       fill.dataset.over = String(demand !== null && demand > 6000);
@@ -999,18 +1003,18 @@ async function renderDashboard(): Promise<void> {
     <section class="demand-panel live-card" aria-label="Live demand and key metrics">
       <div class="section-kicker"><span><strong>01 / Live Net Demand</strong></span><span id="read-at">No reading yet</span></div>
       <div class="hero-readout">
-        <div class="hero-number-group"><strong id="demand" class="hero-numeral">--</strong> <span id="demand-unit" class="hero-unit">W</span></div>
-        <div class="hero-side-spec">
-          <div class="spec-row"><span class="spec-label">Reference Limit</span><span class="spec-val">6.00 kW</span></div>
-          <div class="spec-row"><span class="spec-label">Current Load</span><span id="hero-load-pct" class="spec-val accent">--</span></div>
-          <div class="spec-row"><span class="spec-label">Available Headroom</span><span id="hero-headroom" class="spec-val">--</span></div>
-          <div class="spec-row"><span class="spec-label">Grid Direction</span><span id="hero-direction" class="spec-val">--</span></div>
-          <div class="spec-row"><span class="spec-label">Battery Draw</span><span id="hero-battery-draw" class="spec-val">--</span></div>
-        </div>
+        <div class="hero-metric"><span class="hero-label">Net Demand</span><div class="hero-number-group"><strong id="demand" class="hero-value">--</strong> <span id="demand-unit" class="hero-unit">W</span></div></div>
+        <div class="hero-metric"><span class="hero-label">Grid Direction</span><strong id="hero-direction" class="hero-value">--</strong></div>
+        <div class="hero-metric"><span class="hero-label">Battery Draw</span><strong id="hero-battery-draw" class="hero-value"><span id="hero-battery-value">--</span> <span id="hero-battery-unit" class="hero-unit"></span></strong></div>
       </div>
       <div class="capacity-block">
-        <div class="capacity-bar-meta"><span>0.00 kW</span><span>3.00 kW Midpoint</span><span id="capacity-meta">6.00 kW Reference</span></div>
+        <div class="capacity-bar-meta"><span>0.00 kW</span><span>3.00 kW Midpoint</span><span>6.00 kW Reference</span></div>
         <div class="capacity-track"><div id="capacity-fill" class="capacity-fill"></div><div class="capacity-tick-mid"></div></div>
+        <div class="capacity-specs">
+          <span>Current Load <strong id="hero-load-pct" class="accent">--</strong></span>
+          <span>Available Headroom <strong id="hero-headroom">--</strong></span>
+          <span>Reference Limit <strong>6.00 kW</strong></span>
+        </div>
       </div>
       <div class="kpi-strip metrics" aria-label="Energy overview">
         <article><span class="channel">CH.02</span><p id="energy-label">Estimated import</p><strong id="energy">--</strong><small>Within the selected window</small></article>
