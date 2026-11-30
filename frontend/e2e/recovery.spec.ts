@@ -31,16 +31,19 @@ test("selected-range recovery queues real work without changing polling or crede
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/");
   await expect(page.locator("#analysis-status")).toContainText("observed hours");
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Live polling", exact: true })).toBeVisible();
   if (await page.getByRole("button", { name: "Stop polling", exact: true }).count()) {
     await page.getByRole("button", { name: "Stop polling", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Start polling", exact: true })).toBeEnabled();
   }
-  const recover = page.getByRole("button", { name: "Recover missing readings", exact: true });
+  const recover = page.locator("#recover-history");
   await expect(recover).toBeDisabled();
   await expect(page.locator("#recovery-help")).toContainText("Enable meter polling");
   await page.getByRole("button", { name: "Start polling", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Stop polling", exact: true })).toBeEnabled();
   await expect(recover).toBeEnabled();
   const before = await (await page.request.get("/api/config")).json();
-  await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByLabel("Replace Octopus API key", { exact: false }).fill("unsaved-credential-draft");
   await page.getByRole("link", { name: "Overview", exact: true }).click();
   const responsePromise = page.waitForResponse(response => response.url().endsWith("/api/recovery"));
@@ -187,9 +190,12 @@ test("requesting recovery animates until a rejected request reports an error rat
   await isolateRecoveryUpdates(page);
   await page.goto("/");
   await expect(page.locator("#analysis-status")).toContainText("observed hours");
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Live polling", exact: true })).toBeVisible();
   if (await page.getByRole("button", { name: "Start polling", exact: true }).count()) {
     await page.getByRole("button", { name: "Start polling", exact: true }).click();
   }
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
   let finish!: () => void;
   const gate = new Promise<void>(resolve => { finish = resolve; });
   await page.route("**/api/recovery", async route => {

@@ -61,8 +61,8 @@ test("login, real SSE, charts, configuration and logout", async ({ page }) => {
   await page.getByLabel("Polling interval (seconds)").fill("60");
   await page.getByRole("button", { name: "Save settings" }).click();
   await expect(page.locator("#test-result")).toHaveText("Settings saved.");
+  await expect(page.getByLabel("Polling interval (seconds)")).toHaveValue("60");
   await page.getByRole("link", { name: "Overview", exact: true }).click();
-  await expect(page.getByLabel("Check every (seconds)")).toHaveValue("60");
   await page.getByRole("button", { name: "7 days", exact: true }).click();
   await expect(page.getByRole("button", { name: "7 days", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "24 hours", exact: true })).toHaveAttribute("aria-pressed", "false");
@@ -138,14 +138,12 @@ test("live polling controls persist and synchronize without saving credential dr
   await page.goto("/");
   await page.getByLabel("Dashboard password").fill("fixture-only-password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("button", { name: "Start polling", exact: true })).toBeEnabled();
   await expect(page.locator("#polling-status")).toContainText("Polling disabled");
-  await page.getByRole("link", { name: "Settings", exact: true }).click();
-  await page.getByLabel("Replace Octopus API key").fill("unsaved-fixture-key");
-  await page.getByLabel("Octopus account number").fill("A-UNSAVED");
-  await page.getByRole("link", { name: "Overview", exact: true }).click();
-  await page.getByLabel("Check every (seconds)").fill("75");
-  await page.getByRole("button", { name: "Save interval", exact: true }).click();
+  await page.getByLabel("Polling interval (seconds)").fill("75");
+  await page.getByRole("button", { name: "Save settings", exact: true }).click();
+  await expect(page.locator("#test-result")).toHaveText("Settings saved.");
   await expect(page.getByLabel("Polling interval (seconds)", { exact: true })).toHaveValue("75");
   await expect(page.getByRole("button", { name: "Start polling", exact: true })).toBeEnabled();
   let saved = await (await page.request.get("/api/config")).json();
@@ -154,6 +152,8 @@ test("live polling controls persist and synchronize without saving credential dr
   expect(saved.polling_enabled).toBe(false);
   expect(saved.account_number).toBe("A-FIXTURE");
 
+  await page.getByLabel("Replace Octopus API key").fill("unsaved-fixture-key");
+  await page.getByLabel("Octopus account number").fill("A-UNSAVED");
   await page.getByRole("button", { name: "Start polling", exact: true }).click();
   await expect(page.getByRole("button", { name: "Stop polling", exact: true })).toBeEnabled();
   await expect(page.getByLabel("Enable polling", { exact: true })).toBeChecked();
@@ -165,23 +165,24 @@ test("live polling controls persist and synchronize without saving credential dr
   expect(saved.account_number).toBe("A-FIXTURE");
 
   await page.reload();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("button", { name: "Stop polling", exact: true })).toBeEnabled();
-  await expect(page.getByLabel("Check every (seconds)")).toHaveValue("75");
+  await expect(page.getByLabel("Polling interval (seconds)")).toHaveValue("75");
   for (const interval of ["30", "3600", "75"]) {
-    await page.getByLabel("Check every (seconds)").fill(interval);
-    await page.getByRole("button", { name: "Save interval", exact: true }).click();
+    await page.getByLabel("Polling interval (seconds)").fill(interval);
+    await page.getByRole("button", { name: "Save settings", exact: true }).click();
+    await expect.poll(async () => (await (await page.request.get("/api/config")).json()).poll_interval_seconds).toBe(Number(interval));
+    await expect(page.locator("#polling-status")).toContainText(`Scheduled interval: ${interval} seconds`);
     await expect(page.getByLabel("Polling interval (seconds)", { exact: true })).toHaveValue(interval);
-    saved = await (await page.request.get("/api/config")).json();
-    expect(saved.poll_interval_seconds).toBe(Number(interval));
   }
   const writes: string[] = [];
   page.on("request", request => {
     if (request.method() === "POST" && new URL(request.url()).pathname === "/api/config") writes.push(request.url());
   });
   for (const invalid of ["29", "3601", "45.5", ""]) {
-    await page.getByLabel("Check every (seconds)").fill(invalid);
-    await page.getByRole("button", { name: "Save interval", exact: true }).click();
-    await expect(page.locator("#live-interval:invalid")).toHaveCount(1);
+    await page.getByLabel("Polling interval (seconds)").fill(invalid);
+    await page.getByRole("button", { name: "Save settings", exact: true }).click();
+    await expect(page.locator("#interval:invalid")).toHaveCount(1);
   }
   expect(writes).toHaveLength(0);
   await page.getByRole("button", { name: "Stop polling", exact: true }).click();
@@ -196,6 +197,7 @@ test("polling errors leave the saved state unchanged and controls usable", async
   await page.goto("/");
   await page.getByLabel("Dashboard password").fill("fixture-only-password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("button", { name: "Start polling", exact: true })).toBeEnabled();
   await page.route("**/api/config", async route => {
     if (route.request().method() === "POST") {
@@ -207,8 +209,6 @@ test("polling errors leave the saved state unchanged and controls usable", async
   await page.getByRole("button", { name: "Start polling", exact: true }).click();
   await expect(page.locator("#message")).toHaveText("Synthetic configuration failure");
   await expect(page.getByRole("button", { name: "Start polling", exact: true })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Save interval", exact: true })).toBeEnabled();
-  await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("button", { name: "Save settings", exact: true })).toBeEnabled();
   await expect(page.getByLabel("Enable polling", { exact: true })).not.toBeChecked();
 });

@@ -424,6 +424,10 @@ main { min-width: 0; }
   background: var(--paper);
   min-width: 0;
 }
+.demand-panel .kpi-strip {
+  margin-top: auto;
+  padding-top: 14px;
+}
 .hero-readout {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -698,6 +702,14 @@ main { min-width: 0; }
 }
 .polling-controls h3 { margin: 0; }
 .polling-controls .section-heading { margin-bottom: 8px; }
+.settings-polling {
+  margin: 20px 0 0;
+  padding: 16px 18px;
+  border: 1px solid var(--rule-light);
+  background: var(--surface);
+}
+.settings-polling h2 { margin: 0; }
+.settings-polling #polling-status { margin: 8px 0 4px; }
 .polling-controls .range {
   display: flex;
   gap: 8px;

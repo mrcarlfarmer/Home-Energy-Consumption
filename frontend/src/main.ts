@@ -287,7 +287,6 @@ function fillPolling(): void {
   text("polling-help", ready
     ? "Interval: 30-3,600 seconds; default: 45. Saving an interval does not start polling."
     : "Save your API key, account number and selected meter in Settings before starting polling.");
-  element<HTMLInputElement>("live-interval").value = String(config.poll_interval_seconds);
   element<HTMLInputElement>("enabled").checked = config.polling_enabled;
   element<HTMLInputElement>("interval").value = String(config.poll_interval_seconds);
   fillRecovery();
@@ -296,7 +295,7 @@ function fillPolling(): void {
 async function savePolling(update: { polling_enabled?: boolean; poll_interval_seconds?: number }): Promise<void> {
   clearMessage();
   const current = generation;
-  const buttons = document.querySelectorAll<HTMLButtonElement>("#polling button, #settings-save");
+  const buttons = document.querySelectorAll<HTMLButtonElement>("#toggle-polling, #settings-save");
   for (const button of buttons) button.disabled = true;
   try {
     const saved = await api<Config>("/api/config", { expected_revision: config.revision, ...update });
@@ -1041,15 +1040,11 @@ async function renderDashboard(): Promise<void> {
       <div class="ev-planned"><div class="section-kicker"><h3>Planned charging windows</h3><span class="planned-tag">Planned &mdash; Not Observed History</span></div><p id="ev-plan-note" class="note"></p><ul id="ev-windows"></ul></div>
     </section>
     <section class="collection-panel" aria-labelledby="collection-title"><div class="section-kicker"><h2 id="collection-title">Collection health</h2><span class="eyebrow-inline">TELEMETRY</span></div><p id="collector-health">Connecting...</p><p id="stream-health"></p><small id="upstream-health"></small>
-    <p id="home-assistant-health">Ohme via Home Assistant: disabled</p>
-    <form id="polling" class="polling-controls" aria-label="Live polling controls">
-    <div class="section-heading"><h3>Polling</h3><button id="toggle-polling" type="button">Start polling</button></div>
-    <p id="polling-status" role="status"></p>
-    <div class="range"><label>Check every (seconds)<input id="live-interval" type="number" min="30" max="3600" step="1" required aria-describedby="polling-help"></label><button type="submit">Save interval</button></div>
-    <p id="polling-help" class="note"></p></form></section>
+    <p id="home-assistant-health">Ohme via Home Assistant: disabled</p></section>
     </div>
     </div>
     <section id="history" class="chart-band"><div class="section-heading"><div><p class="eyebrow">03 / OBSERVED DEMAND</p><h2>Demand, in detail</h2></div><select id="history-device" aria-label="Historical meter"></select></div>
+    <div id="chart" aria-label="Demand history chart"></div>
     <div class="graph-controls">
     <label class="check switch"><input id="analysis-basis" type="checkbox" role="switch" aria-describedby="analysis-basis-note">Exclude EV charging</label>
     <label class="check switch"><input id="graph-auto-refresh" type="checkbox" role="switch" aria-describedby="graph-refresh-status">Auto-refresh graph</label>
@@ -1077,7 +1072,6 @@ async function renderDashboard(): Promise<void> {
     <button id="recover-battery" class="secondary" type="button" aria-describedby="battery-recovery-help battery-recovery-status" disabled>Recover battery history</button>
     <p id="battery-recovery-help" class="note">Requests available FoxESS samples for the selected window (within raw retention and at most 31 days), independently of Octopus recovery. The newest three minutes are excluded. History may be incomplete and shares the FoxESS API allowance.</p>
     <p id="battery-recovery-status" class="note" role="status" aria-live="polite"></p></div>
-    <div id="chart" aria-label="Demand history chart"></div>
     <div class="chart-indicators" aria-label="Visible chart indicators"><span id="off-peak-key" class="off-peak-key" hidden>Household off-peak slot</span><span id="bonus-key" class="bonus-key" hidden>Estimated EV bonus slot</span><span id="charging-key" class="charging-key" hidden>Observed EV charging</span><span id="unresolved-key" class="unresolved-key" hidden>Unresolved rate</span><span id="threshold-key" class="threshold-key" hidden>6 kW threshold</span></div>
     <p id="off-peak-status" class="note"></p>
     <p id="ev-chart-status" class="note"></p>
@@ -1095,6 +1089,7 @@ async function renderDashboard(): Promise<void> {
     <label>Polling interval (seconds)<input id="interval" type="number" min="30" max="3600" required></label>
     <label>Display / calendar timezone<input id="timezone" required></label>
     <div><label class="check"><input id="enabled" type="checkbox">Enable polling</label><label class="check"><input id="clear-key" type="checkbox">Clear saved API key (disable polling and tariff pricing first)</label></div></div>
+    <div class="polling-controls settings-polling"><div class="section-heading"><h2>Live polling</h2><button id="toggle-polling" type="button">Start polling</button></div><p id="polling-status" role="status"></p><p id="polling-help" class="note"></p></div>
     <h2 class="settings-subheading">Tariff pricing</h2>
     <label class="check"><input id="tariff-enabled" type="checkbox">Estimate costs using Octopus tariff pricing</label>
     <p class="note">Save your Octopus account and meter first, then fetch their household import rates. Enable and save to refresh prices automatically every six hours, independently of meter polling. Prices include VAT and exclude standing charges. Both the whole load while above 6 kW and only the excess energy are priced at their applicable time-based rates.</p>
@@ -1258,10 +1253,6 @@ async function renderDashboard(): Promise<void> {
   };
   element<HTMLButtonElement>("toggle-polling").onclick = () => {
     void savePolling({ polling_enabled: !config.polling_enabled });
-  };
-  element<HTMLFormElement>("polling").onsubmit = event => {
-    event.preventDefault();
-    void savePolling({ poll_interval_seconds: Number(element<HTMLInputElement>("live-interval").value) });
   };
   element<HTMLFormElement>("settings").onsubmit = async event => {
     event.preventDefault(); clearMessage();
