@@ -171,6 +171,7 @@ for (const source of ["polling", "settings"] as const) {
     const button = page.locator("#recover-ohme");
     await expect(button).toBeDisabled();
     if (source === "polling") {
+      await page.getByRole("link", { name: "Settings", exact: true }).click();
       await page.getByRole("button", { name: "Start polling" }).click();
     } else {
       await page.getByRole("link", { name: "Settings", exact: true }).click();
@@ -207,6 +208,7 @@ test("Ohme recovery refetches when status observes a polling save before its res
   });
   await page.goto("/");
   await expect.poll(() => requests).toBe(1);
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Start polling" }).click();
   await expect.poll(() => postStarted).toBe(true);
   releaseStatus();
@@ -245,6 +247,7 @@ for (const status of [202, 409]) {
     await expect(button).toBeEnabled();
     await button.click();
     await expect.poll(() => postStarted).toBe(true);
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
     await page.getByRole("button", { name: "Start polling" }).click();
     await expect(button).toBeEnabled();
     const oldDone = page.waitForResponse(response =>
