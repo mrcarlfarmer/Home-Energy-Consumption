@@ -1,6 +1,35 @@
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 
+test("overview panels use compact desktop and stacked mobile layouts", async ({ page }) => {
+  await page.route("**/api/config", async route => {
+    const response = await route.fetch();
+    const config = await response.json();
+    config.foxess_enabled = true;
+    await route.fulfill({ response, json: config });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("http://127.0.0.1:8767/");
+  await expect(page.locator("#battery-status")).toBeVisible();
+  await expect(page.locator("#ev-status")).toBeVisible();
+  const capacity = (await page.locator(".capacity-block").boundingBox())!;
+  const metrics = (await page.locator(".metrics").boundingBox())!;
+  const battery = (await page.locator("#battery-status").boundingBox())!;
+  const ev = (await page.locator("#ev-status").boundingBox())!;
+  const health = (await page.getByRole("region", { name: "Collection health" }).boundingBox())!;
+  expect(metrics.y - (capacity.y + capacity.height)).toBeLessThanOrEqual(20);
+  expect(ev.y).toBeGreaterThanOrEqual(metrics.y + metrics.height);
+  expect(ev.y).toBeGreaterThanOrEqual(battery.y + battery.height);
+  expect(health.y).toBe(ev.y);
+  expect(health.x).toBeGreaterThanOrEqual(ev.x + ev.width);
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  const mobileEv = (await page.locator("#ev-status").boundingBox())!;
+  const mobileHealth = (await page.getByRole("region", { name: "Collection health" }).boundingBox())!;
+  expect(mobileHealth.y).toBeGreaterThanOrEqual(mobileEv.y + mobileEv.height);
+  expect(mobileHealth.x + mobileHealth.width).toBeLessThanOrEqual(375);
+});
+
 test("live demand readings share emphasis and stack on narrow screens", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("http://127.0.0.1:8766/");

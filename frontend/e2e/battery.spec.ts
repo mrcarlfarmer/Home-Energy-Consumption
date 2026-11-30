@@ -2,6 +2,23 @@ import { expect, test } from "@playwright/test";
 
 test.use({ baseURL: "http://127.0.0.1:8766" });
 
+test("battery savings aligns with FoxESS settings across screen sizes", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    const serial = (await page.locator("#foxess-serial").boundingBox())!;
+    const investment = (await page.locator("#battery-investment").boundingBox())!;
+    const key = (await page.locator("#foxess-key").boundingBox())!;
+    const opening = (await page.locator("#battery-opening").boundingBox())!;
+    expect(investment.x).toBe(serial.x);
+    expect(investment.width).toBe(serial.width);
+    expect(opening.x).toBe(key.x);
+    expect(opening.width).toBe(key.width);
+    expect(opening.x + opening.width).toBeLessThanOrEqual(width);
+  }
+});
+
 test("battery savings settings and estimated payback", async ({ page }) => {
   const auth = await (await page.request.get("/api/auth/session")).json();
   const config = await (await page.request.get("/api/config")).json();
