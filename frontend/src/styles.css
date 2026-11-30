@@ -425,7 +425,7 @@ main { min-width: 0; }
   min-width: 0;
 }
 .demand-panel .kpi-strip {
-  margin-top: auto;
+  margin-top: 18px;
   padding-top: 14px;
 }
 .hero-readout {
@@ -578,17 +578,23 @@ main { min-width: 0; }
 }
 .metrics article:last-child .channel { right: 0; }
 
-/* Right Aside: EV Module + Collection Health */
+/* Battery and status panels */
 .upper-aside {
   display: flex;
   flex-direction: column;
   min-width: 0;
   background: var(--paper);
 }
+.status-band {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-bottom: 1px solid var(--rule);
+}
+.status-band .ev-status[hidden] + .collection-panel { grid-column: 1 / -1; }
 .ev-status:not([hidden]) {
   display: flex;
   flex-direction: column;
-  border-bottom: 1px solid var(--rule);
+  border-right: 1px solid var(--rule);
   background: var(--paper);
 }
 .ev-observed {
@@ -1266,6 +1272,8 @@ section, main { scroll-margin-top: 18px; }
 }
 
 @media (max-width: 760px) {
+  .status-band { grid-template-columns: minmax(0, 1fr); }
+  .ev-status:not([hidden]) { border-right: 0; border-bottom: 1px solid var(--rule); }
   .day-heading { flex-direction: column; align-items: stretch; }
   .day-date-controls { width: 100%; }
   .day-date-label { flex: 1; }
