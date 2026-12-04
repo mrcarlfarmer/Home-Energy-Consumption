@@ -103,6 +103,47 @@ test("FoxESS settings redact the key and show sampled battery data", async ({ pa
       ["Battery discharging (W)", "0"], ["Battery state of charge (%)", "55"]]) {
       await expect(legend.locator("tr").filter({ hasText: label }).locator(".u-value")).toHaveText(value);
     }
+    const chargeHeight = await page.locator(target).evaluate(element => {
+      const canvas = element.querySelector("canvas")!;
+      const bounds = canvas.getBoundingClientRect();
+      const overlay = element.querySelector(".u-over")!.getBoundingClientRect();
+      const ratio = canvas.height / bounds.height;
+      const top = Math.round((overlay.top - bounds.top) * ratio);
+      const height = Math.floor(overlay.height * ratio);
+      const hex = getComputedStyle(element).getPropertyValue("--chart-battery-charge").trim().slice(1);
+      const rgb = [0, 2, 4].map(offset => parseInt(hex.slice(offset, offset + 2), 16));
+      const pixels = canvas.getContext("2d")!.getImageData(0, top, canvas.width, height).data;
+      const rows: number[] = [];
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < canvas.width; x++) {
+          const i = (y * canvas.width + x) * 4;
+          if (pixels[i + 3] && rgb.every((channel, j) => Math.abs(pixels[i + j] - channel) < 25)) {
+            rows.push(y / height);
+            break;
+          }
+        }
+      }
+      return rows;
+    });
+    expect(chargeHeight.length).toBeGreaterThan(0);
+    // The 1,250 W battery point must sit below the 4,000 W grid line, not on its own scale.
+    expect(Math.min(...chargeHeight)).toBeGreaterThan(0.5);
+    const expectChartFits = async () => {
+      const fits = await page.locator(target).evaluate(element => {
+        const chart = element.querySelector(".u-wrap")!.getBoundingClientRect();
+        const bounds = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        const right = bounds.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+        return chart.right <= right + 1;
+      });
+      expect(fits).toBe(true);
+    };
+    await expectChartFits();
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect.poll(async () => page.locator(target).evaluate(element =>
+      element.querySelector(".u-wrap")!.getBoundingClientRect().width)).toBeLessThan(375);
+    await expectChartFits();
+    await page.setViewportSize({ width: 1280, height: 720 });
   };
   await checkOverlay("#chart");
   await page.locator("#days a").first().click();

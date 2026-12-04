@@ -29,9 +29,10 @@ share the vendor's daily request allowance.
 
 The overview shows the latest recorded state of charge, charging, discharging and
 inverter-reported export power. The overview and daily demand charts overlay
-battery charging and discharging in watts, with state of charge on a separate
-0–100% axis. They plot stored samples at their recorded times without filling in
-missing history. Select a shorter window if more than 5,000 samples are available.
+battery charging and discharging on the same watt axis as grid power, with state
+of charge on a separate 0–100% axis. They plot stored samples at their recorded
+times without filling in missing history. Select a shorter window if more than
+5,000 samples are available.
 Choose **Recover battery history** to request available FoxESS samples for that
 window independently of Octopus meter recovery. The persistent recovery pass
 continues after a restart and does not stop live collection. It excludes the
