@@ -56,6 +56,12 @@ aggregate and coverage; expired samples and later price corrections cannot
 reconstruct or revise that archive. While a tracker exists, up to one hour of
 extra EV boundary context is retained for pricing settlement slots.
 
+Schema 16 adds cost-attributed battery savings and inventory. Back up before
+upgrading; older versions reject this schema. Existing schema 15 savings remain
+stored but cannot be converted to the new method. Restart the tracker with the
+installation date, capacity and efficiency to replace them. Expired raw history
+cannot be reconstructed; the new archive persists both savings and cost inventory.
+
 ## Prepare a new bounded filesystem on the Pi
 
 Take a consistent backup first, then stop the old container. These commands run on

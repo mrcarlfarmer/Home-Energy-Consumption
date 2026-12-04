@@ -43,19 +43,19 @@ from FoxESS; completing a recovery pass does not establish complete coverage.
 Expired samples are not restored. Inverter export power is not proof of settled
 export or payment.
 
-To track battery savings, enable and save FoxESS collection and household tariff
-pricing, fetch the rates, then enter the battery investment under **Settings >
-Battery savings**. An optional opening balance represents savings *before* the
-displayed tracking start; don't include the same period twice. The tracker starts
-at the raw-retention boundary when first configured, so earlier savings need an
-opening balance. Summaries persist after battery samples expire.
+To track battery savings, enable FoxESS, household tariff pricing and Ohme
+history, fetch the rates, then enter the installation date, usable capacity,
+round-trip efficiency and investment under **Settings > Battery savings**.
+The date starts at midnight in Europe/London. Optional opening savings represent
+only savings before that date. Restarting tracking replaces the previous archive;
+only retained or recoverable history can be recalculated.
 
-The estimate assumes grid-only charging and that all battery discharge avoids
-household import. It prices charge and discharge at their dated effective household
-import rates; exported battery energy is not separated and export payments are
-not included. Sample and price gaps are excluded, not treated as zero: displayed
-savings and ROI can be incomplete. The estimated breakeven projects the observed
-average savings rate, not future tariff or battery performance. See
+The estimate assumes grid-only charging and counts only battery energy used by
+the house at effective peak rates, less its allocated charging cost. It excludes
+export and conservatively omits intervals with EV charging or missing EV/export
+evidence. Unknown opening energy, gaps and missing prices can leave savings
+incomplete; they are not treated as zero-cost energy. Summaries and the remaining
+cost inventory persist after raw samples expire. See
 [battery savings methodology](docs/analytics-methodology.md#battery-savings-and-payback).
 
 ## Run on a Raspberry Pi

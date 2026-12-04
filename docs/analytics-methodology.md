@@ -137,41 +137,56 @@ aggregate. No new promise of exact multi-year adjusted costs is made.
 
 ## Battery savings and payback
 
-The opt-in tracker assumes all battery charging is paid grid import, and all
-discharge offsets household import. This is appropriate only as an approximation
-for a grid-charged system without solar. Battery discharge exported to the grid
-cannot be distinguished here and is incorrectly valued as avoided import; no
-export income, standing charges, maintenance, financing or degradation is
-included. The tariff may include estimated Ohme bonus rates if that independent
-assumption is enabled. These are not bills or guaranteed returns.
+The tracker estimates peak-period household savings for a grid-charged battery
+without solar. Set the installation date, usable discharge-equivalent capacity
+at 100% state of charge, round-trip efficiency and investment. The date begins
+at midnight Europe/London. Opening savings are a separate estimate before that
+date, not the energy already stored. Existing legacy archives cannot be converted
+and require an explicit restart. Only retained or recoverable samples and rates
+can be recalculated.
 
-The earlier charge and discharge power is held between adjacent samples only
-when both fields are present at both ends and the gap is at most 15 minutes.
-No newest-sample extrapolation or gap filling is performed. Supported intervals
-are split at dated effective household tariff boundaries. Energy is integrated
-in kWh and priced in GBP with decimal arithmetic: charge cost is subtracted
-from the value of discharge at its contemporaneous import rate. Charge and
-discharge energy include all observed intervals; monetary amounts include only
-priced intervals. Losses appear through the separately measured input and output,
-not through an assumed efficiency. Negative prices remain negative.
+The earlier power is held between adjacent samples when both charge and
+discharge are present at both ends and the gap is at most 15 minutes. No
+newest-sample extrapolation or gap filling is performed. An initial measured
+state of charge is converted to unknown-cost energy using the configured usable
+capacity. Each measured charge adds its input energy times the assumed
+round-trip efficiency to the attributable inventory, at the applicable import
+price. Unpriced charges enter the unknown-cost inventory. Known and unknown
+energy are assumed to mix proportionally; discharging removes the same
+proportion of each and of the known inventory's cost. This is an estimate,
+not a measurement of battery chemistry or actual charge/discharge losses.
+After a data gap or an inconsistent inventory, known costs are discarded and the
+next measured state of charge is treated as unknown. Missing state of charge
+prevents attribution until it is available.
 
-The first setup starts at the then-current raw-retention boundary. Optional
-opening savings must represent earlier periods only. Known estimated savings
-are opening savings plus the priced discharge value less the priced charge cost.
-ROI is `(known savings - investment) / investment * 100`; remaining payback is
-the investment less known savings, bounded below by zero. Sample coverage is
-supported time divided by elapsed tracking time; price coverage is priced time
-divided by supported time. Missing intervals can contain positive or negative
-savings, so neither the total nor ROI is necessarily a lower bound. If no
-priced interval exists, these values are unavailable rather than zero.
+Only discharge at an effective `ECO7_DAY` rate counts. Effective off-peak and
+inferred EV bonus periods are excluded. Tariff intervals without a defined
+peak/off-peak band cannot establish peak savings. Export power is subtracted from
+discharge, and an entire interval is conservatively omitted if EV charging
+is present, EV history is missing or uncertain, or export measurements are
+missing. EV transition guard intervals are also excluded. The known fraction of
+eligible household discharge is valued at the contemporaneous import rate,
+less its allocated cost. Charging costs for energy still in the battery do not
+reduce savings yet. No export payments, maintenance, financing or degradation
+are included. Negative prices remain negative.
 
-The forecast divides tracked net savings (excluding the opening balance) by the
-entire elapsed tracking time and extends that average from now. The remaining
-amount divided by this average gives the countdown and estimated breakeven date.
+Known savings are opening savings plus attributed avoided cost less attributed
+charge cost. ROI is `(known savings - investment) / investment * 100`; remaining
+payback is investment less known savings, bounded below by zero. Sample coverage
+is supported time divided by elapsed time; evidence coverage is the fraction
+of supported time with tariff, non-charging EV and export evidence. Unknown
+inventory and excluded intervals can make savings incomplete, not necessarily
+a lower bound. No monetary figure is shown without evidence-covered intervals.
+The archived inventory and totals survive raw sample expiry but cannot be
+revised using later corrections.
+
+A positive tracked average, excluding opening savings, is projected only if
+sample and evidence coverage are at least 99% and attribution has not been
+incomplete. The forecast divides tracked savings by elapsed tracking time.
 No forecast is shown for a nonpositive rate or a projection beyond 100 years;
-an estimated already-paid-back balance has a zero countdown but no invented
-historical breakeven date. Coverage gaps, changed rates, battery degradation,
-and future use make the projection uncertain.
+an already-paid-back balance with sufficient evidence has a zero countdown but
+no invented historical breakeven date. Future use, rates and degradation remain
+uncertain.
 
 While raw samples remain, recoveries and rate corrections recalculate the
 estimate. As raw history expires, the priced sums and observed/price durations

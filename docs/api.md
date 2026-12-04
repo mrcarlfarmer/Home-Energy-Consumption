@@ -78,19 +78,21 @@ Missing values are null, not zero. Collection is disabled by default and uses a
 five-minute polling interval. Realtime samples over 15 minutes old are rejected
 as stale.
 
-`POST /api/battery/savings` accepts `expected_revision`, `investment_gbp` (a
-positive amount to two decimal places) and `opening_gbp` (savings before the
-tracking start). FoxESS collection, tariff pricing, an account and meter must
-already be enabled/saved. The first request starts tracking at the current raw
-retention boundary; subsequent requests change the amounts, not the start. A
-changed battery or account/meter produces a 409 rather than mixing sources.
-An explicit `reset: true` discards the old archive and starts again from current
-retained history. Normal session, CSRF and Origin protections apply.
+`POST /api/battery/savings` accepts `expected_revision`, `investment_gbp`,
+`opening_gbp`, `start_date` (ISO date at midnight Europe/London),
+`capacity_kwh` (usable discharge-equivalent capacity) and `efficiency_pct`
+(round-trip percentage). FoxESS collection, tariff pricing, an account and meter
+must be enabled/saved. Changing the date, capacity or efficiency, or converting
+a legacy tracker, requires explicit `reset: true`, which discards the old archive.
+Only retained history can be recalculated. A changed battery or account/meter
+produces a 409 unless explicitly reset. Normal session, CSRF and Origin
+protections apply.
 
 `GET /api/battery/savings` returns `configured`, and when configured the
 investment, opening balance, start, available priced energy/costs, estimated
 known savings, net ROI, remaining amount, sample and price coverage, estimated
-countdown in days and UTC breakeven timestamp. Values needing unavailable
+countdown in days and UTC breakeven timestamp, and `attribution_incomplete`.
+Price coverage includes EV and export evidence. Values needing unavailable
 pricing or a positive savings rate are null. `available: false` with a warning
 indicates an identity mismatch; without a warning it indicates no priced
 intervals. Figures use the assumptions and limitations documented in

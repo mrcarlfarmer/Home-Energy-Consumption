@@ -36,13 +36,17 @@ test("battery savings settings and estimated payback", async ({ page }) => {
       investment_gbp: 1000, opening_gbp: 100, charge_kwh: 10, discharge_kwh: 9,
       charge_cost_gbp: 1, avoided_cost_gbp: 4, tracked_savings_gbp: 3, total_savings_gbp: 103,
       roi_pct: -89.7, remaining_gbp: 897, payback_days: 299, breakeven_at: "2026-10-28T00:00:00Z",
-      coverage_pct: 100, price_coverage_pct: 100,
+      coverage_pct: 100, price_coverage_pct: 100, attribution_incomplete: false,
+      start_date: "2026-01-01", capacity_kwh: 20, efficiency_pct: 90,
     } : { configured: false } });
   });
   await page.goto("/");
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByLabel("Battery investment (£)").fill("1000");
   await page.getByLabel("Opening savings (£)").fill("100");
+  await page.getByLabel("Battery installation date").fill("2026-01-01");
+  await page.getByLabel("Usable battery capacity (kWh)").fill("20");
+  await page.getByLabel("Round-trip efficiency (%)").fill("90");
   await page.getByRole("button", { name: "Save battery savings" }).click();
   await expect(page.locator("#battery-savings-settings-status")).toContainText("Tracking starts");
   expect(saved).toMatchObject({ investment_gbp: "1000", opening_gbp: "100" });

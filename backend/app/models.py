@@ -256,6 +256,9 @@ class BatterySavingsUpdate(BaseModel):
     expected_revision: int = Field(ge=1)
     investment_gbp: Decimal = Field(gt=0, le=100_000_000, max_digits=11, decimal_places=2)
     opening_gbp: Decimal = Field(ge=-100_000_000, le=100_000_000, max_digits=11, decimal_places=2)
+    start_date: date
+    capacity_kwh: Decimal = Field(gt=0, le=10_000, max_digits=9, decimal_places=3)
+    efficiency_pct: Decimal = Field(gt=0, le=100, max_digits=5, decimal_places=2)
     reset: bool = False
 
 
