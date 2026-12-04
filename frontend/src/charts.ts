@@ -27,8 +27,8 @@ export class DemandChart {
     private indicators: (visible: ChartIndicators) => void,
     private rangeChanged?: (from: Date, to: Date) => void,
   ) {
-    this.observer = new ResizeObserver(() => this.plot?.setSize({
-      width: Math.max(1, target.clientWidth), height: 340,
+    this.observer = new ResizeObserver(([entry]) => this.plot?.setSize({
+      width: Math.max(1, entry.contentRect.width), height: 340,
     }));
     this.observer.observe(target);
   }
@@ -90,7 +90,7 @@ export class DemandChart {
       { values: soc, label: "Battery state of charge (%)", token: "--chart-battery-soc", scale: "soc", dash: [4, 3] },
     ]) {
       if (!values.some(value => value !== null)) continue;
-      series.push({ label, scale, dash, stroke: color(token), width: 1.5, spanGaps: false,
+      series.push({ label, scale: scale ?? "y", dash, stroke: color(token), width: 1.5, spanGaps: false,
         points: { show: true, size: 3 } });
       batteryData.push(values);
     }
@@ -168,7 +168,8 @@ export class DemandChart {
       font: '11px "Helvetica Neue", "Segoe UI", Arial, sans-serif',
     };
     this.plot = new uPlot({
-      width: Math.max(1, this.target.clientWidth), height: 340,
+      width: Math.max(1, this.target.clientWidth - parseFloat(theme.paddingLeft) - parseFloat(theme.paddingRight)),
+      height: 340,
       cursor: { drag: { x: true, y: false } },
       scales: {
         x: { min: new Date(history.from).getTime() / 1000, max: new Date(history.to).getTime() / 1000 },
