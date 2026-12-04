@@ -7,8 +7,10 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from datetime import datetime, time
+from decimal import Decimal
 from typing import Annotated, Any, cast
-from zoneinfo import ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import aiosqlite
 import uvicorn
@@ -506,6 +508,15 @@ def create_app(
                 row = await cur.fetchone()
             investment = int(data.investment_gbp * 100)
             opening = int(data.opening_gbp * 100)
+            start = timestamp_us(
+                datetime.combine(
+                    data.start_date, time.min, tzinfo=ZoneInfo("Europe/London")
+                ).isoformat()
+            )
+            if start > now_us():
+                raise Problem(
+                    422, "invalid_battery_start", "Battery start date cannot be in the future"
+                )
             if row is not None and data.reset:
                 await conn.execute("DELETE FROM battery_savings WHERE singleton=1")
                 row = None
@@ -516,16 +527,28 @@ def create_app(
                         "battery_savings_source_changed",
                         "The saved battery or meter differs from the savings tracker",
                     )
+                if (
+                    row["accounting_version"] != 2
+                    or row["start_us"] != start
+                    or Decimal(row["capacity_kwh"]) != data.capacity_kwh
+                    or Decimal(row["efficiency_pct"]) != data.efficiency_pct
+                ):
+                    raise Problem(
+                        409,
+                        "battery_savings_reset_required",
+                        "Restart savings tracking to change the start date, capacity or efficiency "
+                        "or to switch from the old accounting method.",
+                    )
                 await conn.execute(
                     "UPDATE battery_savings SET investment_pence=?,opening_pence=? WHERE singleton=1",
                     (investment, opening),
                 )
             else:
-                start = max(0, now_us() - store.policy.raw_days * DAY_US)
                 await conn.execute(
                     "INSERT INTO battery_savings"
-                    "(singleton,serial,source,start_us,cursor_us,investment_pence,opening_pence) "
-                    "VALUES(1,?,?,?,?,?,?)",
+                    "(singleton,serial,source,start_us,cursor_us,investment_pence,opening_pence,"
+                    "accounting_version,capacity_kwh,efficiency_pct) "
+                    "VALUES(1,?,?,?,?,?,?,2,?,?)",
                     (
                         config["foxess_serial"],
                         tariff_source(config["account_number"], config["active_device_id"]),
@@ -533,6 +556,8 @@ def create_app(
                         start,
                         investment,
                         opening,
+                        str(data.capacity_kwh),
+                        str(data.efficiency_pct),
                     ),
                 )
         return await battery_savings_status(store)
