@@ -19,21 +19,38 @@ START = 100 * DAY_US
 
 
 async def setup_tracker(
-    store: Store, *, opening_soc: int = 0, efficiency: str = "100",
-    ev_power: int | None = 0, export: int | None = 0,
+    store: Store,
+    *,
+    opening_soc: int = 0,
+    efficiency: str = "100",
+    ev_power: int | None = 0,
+    export: int | None = 0,
 ) -> None:
     config = await store.config()
-    await store.save_config(ConfigUpdate(
-        expected_revision=config["revision"], foxess_serial=SERIAL,
-        foxess_api_key=SecretStr("test"), foxess_enabled=True, tariff_pricing_enabled=True,
-        home_assistant_url="http://ha.fixture", home_assistant_entity="sensor.ohme_power",
-        home_assistant_token=SecretStr("test"), home_assistant_enabled=True,
-    ))
+    await store.save_config(
+        ConfigUpdate(
+            expected_revision=config["revision"],
+            foxess_serial=SERIAL,
+            foxess_api_key=SecretStr("test"),
+            foxess_enabled=True,
+            tariff_pricing_enabled=True,
+            home_assistant_url="http://ha.fixture",
+            home_assistant_entity="sensor.ohme_power",
+            home_assistant_token=SecretStr("test"),
+            home_assistant_enabled=True,
+        )
+    )
     config = await store.config()
-    await store.save_tariff_rates(config, START, START + 2 * STEP, [
-        TariffRate(START, START + STEP, Decimal("7"), "test", "ECO7_NIGHT"),
-        TariffRate(START + STEP, START + 2 * STEP, Decimal("30"), "test", "ECO7_DAY"),
-    ], {})
+    await store.save_tariff_rates(
+        config,
+        START,
+        START + 2 * STEP,
+        [
+            TariffRate(START, START + STEP, Decimal("7"), "test", "ECO7_NIGHT"),
+            TariffRate(START + STEP, START + 2 * STEP, Decimal("30"), "test", "ECO7_DAY"),
+        ],
+        {},
+    )
     async with store.write() as conn:
         await conn.execute(
             "INSERT INTO battery_savings"
@@ -41,18 +58,31 @@ async def setup_tracker(
             "accounting_version,capacity_kwh,efficiency_pct) VALUES(1,?,?,?,?,?,?,2,?,?)",
             (SERIAL, tariff_source("A-TEST", DEVICE), START, START, 10_000, 0, "20", efficiency),
         )
-        await conn.executemany("INSERT INTO battery_readings VALUES(?,?,?,?,?,?,?)", [
-            (SERIAL, START, opening_soc, 180_000 if opening_soc == 0 else 120_000, 0, export, 0),
-            (SERIAL, START + STEP, 75, 0, 144_000, export, 0),
-            (SERIAL, START + 2 * STEP, 15, 0, 0, export, 0),
-        ])
+        await conn.executemany(
+            "INSERT INTO battery_readings VALUES(?,?,?,?,?,?,?)",
+            [
+                (
+                    SERIAL,
+                    START,
+                    opening_soc,
+                    180_000 if opening_soc == 0 else 120_000,
+                    0,
+                    export,
+                    0,
+                ),
+                (SERIAL, START + STEP, 75, 0, 144_000, export, 0),
+                (SERIAL, START + 2 * STEP, 15, 0, 0, export, 0),
+            ],
+        )
         await conn.execute(
             "INSERT INTO ev_intervals VALUES(?,?,?,?,?)",
             (ev_source(config), DEVICE, START, START + 2 * STEP, ev_power),
         )
 
 
-async def test_allocates_only_discharged_energy_and_preserves_inventory_on_archive(store: Store) -> None:
+async def test_allocates_only_discharged_energy_and_preserves_inventory_on_archive(
+    store: Store,
+) -> None:
     await setup_tracker(store)
     charging = await status(store, START + STEP)
     assert charging["tracked_savings_gbp"] == 0
@@ -84,20 +114,29 @@ async def test_efficiency_and_unknown_opening_are_allocated_proportionally(store
 async def test_remaining_energy_carries_into_next_cycle_and_survives_expiry(store: Store) -> None:
     await setup_tracker(store)
     config = await store.config()
-    await store.save_tariff_rates(config, START, START + 4 * STEP, [
-        TariffRate(START, START + STEP, Decimal("7"), "test", "ECO7_NIGHT"),
-        TariffRate(START + STEP, START + 2 * STEP, Decimal("30"), "test", "ECO7_DAY"),
-        TariffRate(START + 2 * STEP, START + 3 * STEP, Decimal("7"), "test", "ECO7_NIGHT"),
-        TariffRate(START + 3 * STEP, START + 4 * STEP, Decimal("30"), "test", "ECO7_DAY"),
-    ], {})
+    await store.save_tariff_rates(
+        config,
+        START,
+        START + 4 * STEP,
+        [
+            TariffRate(START, START + STEP, Decimal("7"), "test", "ECO7_NIGHT"),
+            TariffRate(START + STEP, START + 2 * STEP, Decimal("30"), "test", "ECO7_DAY"),
+            TariffRate(START + 2 * STEP, START + 3 * STEP, Decimal("7"), "test", "ECO7_NIGHT"),
+            TariffRate(START + 3 * STEP, START + 4 * STEP, Decimal("30"), "test", "ECO7_DAY"),
+        ],
+        {},
+    )
     async with store.write() as conn:
         await conn.execute(
             "UPDATE battery_readings SET charge_w=144000 WHERE at_us=?", (START + 2 * STEP,)
         )
-        await conn.executemany("INSERT INTO battery_readings VALUES(?,?,?,?,?,?,?)", [
-            (SERIAL, START + 3 * STEP, 75, 0, 144_000, 0, 0),
-            (SERIAL, START + 4 * STEP, 15, 0, 0, 0, 0),
-        ])
+        await conn.executemany(
+            "INSERT INTO battery_readings VALUES(?,?,?,?,?,?,?)",
+            [
+                (SERIAL, START + 3 * STEP, 75, 0, 144_000, 0, 0),
+                (SERIAL, START + 4 * STEP, 15, 0, 0, 0, 0),
+            ],
+        )
         await conn.execute("UPDATE ev_intervals SET end_us=?", (START + 4 * STEP,))
     before = await status(store, START + 4 * STEP)
     assert before["tracked_savings_gbp"] == pytest.approx(5.52)
@@ -105,12 +144,20 @@ async def test_remaining_energy_carries_into_next_cycle_and_survives_expiry(stor
     assert await status(store, START + 4 * STEP) == before
 
 
-async def test_off_peak_discharge_is_removed_from_inventory_without_being_credited(store: Store) -> None:
+async def test_off_peak_discharge_is_removed_from_inventory_without_being_credited(
+    store: Store,
+) -> None:
     await setup_tracker(store)
     config = await store.config()
-    await store.save_tariff_rates(config, START, START + 2 * STEP, [
-        TariffRate(START, START + 2 * STEP, Decimal("7"), "test", "ECO7_NIGHT"),
-    ], {})
+    await store.save_tariff_rates(
+        config,
+        START,
+        START + 2 * STEP,
+        [
+            TariffRate(START, START + 2 * STEP, Decimal("7"), "test", "ECO7_NIGHT"),
+        ],
+        {},
+    )
     result = await status(store, START + 2 * STEP)
     assert result["available"]
     assert result["tracked_savings_gbp"] == 0
@@ -119,9 +166,15 @@ async def test_off_peak_discharge_is_removed_from_inventory_without_being_credit
 async def test_unpriced_charge_cannot_be_credited_as_free_energy(store: Store) -> None:
     await setup_tracker(store)
     config = await store.config()
-    await store.save_tariff_rates(config, START, START + 2 * STEP, [
-        TariffRate(START + STEP, START + 2 * STEP, Decimal("30"), "test", "ECO7_DAY"),
-    ], {})
+    await store.save_tariff_rates(
+        config,
+        START,
+        START + 2 * STEP,
+        [
+            TariffRate(START + STEP, START + 2 * STEP, Decimal("30"), "test", "ECO7_DAY"),
+        ],
+        {},
+    )
     result = await status(store, START + 2 * STEP)
     assert result["tracked_savings_gbp"] == 0
     assert result["attribution_incomplete"]
@@ -131,9 +184,15 @@ async def test_unpriced_charge_cannot_be_credited_as_free_energy(store: Store) -
 async def test_flat_rate_has_no_identifiable_peak_period(store: Store) -> None:
     await setup_tracker(store)
     config = await store.config()
-    await store.save_tariff_rates(config, START, START + 2 * STEP, [
-        TariffRate(START, START + 2 * STEP, Decimal("30"), "test", "STANDARD"),
-    ], {})
+    await store.save_tariff_rates(
+        config,
+        START,
+        START + 2 * STEP,
+        [
+            TariffRate(START, START + 2 * STEP, Decimal("30"), "test", "STANDARD"),
+        ],
+        {},
+    )
     result = await status(store, START + 2 * STEP)
     assert not result["available"]
     assert result["attribution_incomplete"]
@@ -143,10 +202,13 @@ async def test_retention_keeps_sample_before_installation_boundary(store: Store)
     await setup_tracker(store)
     async with store.write() as conn:
         await conn.execute("DELETE FROM battery_readings")
-        await conn.executemany("INSERT INTO battery_readings VALUES(?,?,?,?,?,?,?)", [
-            (SERIAL, START - 4 * 60_000_000, 0, 1000, 0, 0, 0),
-            (SERIAL, START + 8 * 60_000_000, 1, 0, 0, 0, 0),
-        ])
+        await conn.executemany(
+            "INSERT INTO battery_readings VALUES(?,?,?,?,?,?,?)",
+            [
+                (SERIAL, START - 4 * 60_000_000, 0, 1000, 0, 0, 0),
+                (SERIAL, START + 8 * 60_000_000, 1, 0, 0, 0, 0),
+            ],
+        )
     before = await status(store, START + 8 * 60_000_000)
     assert before["charge_kwh"] == pytest.approx(8 / 60)
     await store.compact(at=START + store.policy.raw_days * DAY_US + STEP)
@@ -175,7 +237,10 @@ async def test_gap_resets_known_inventory_and_is_not_reported_as_savings(store: 
     await setup_tracker(store)
     async with store.write() as conn:
         await conn.execute("DELETE FROM battery_readings WHERE at_us=?", (START + STEP,))
-        await conn.execute("UPDATE battery_readings SET at_us=? WHERE at_us=?", (START + 4 * STEP, START + 2 * STEP))
+        await conn.execute(
+            "UPDATE battery_readings SET at_us=? WHERE at_us=?",
+            (START + 4 * STEP, START + 2 * STEP),
+        )
     result = await status(store, START + 4 * STEP)
     assert result["attribution_incomplete"]
     assert result["coverage_pct"] == 0
@@ -183,27 +248,46 @@ async def test_gap_resets_known_inventory_and_is_not_reported_as_savings(store: 
 
 
 async def test_settings_validate_and_require_restart(tmp_path: Path) -> None:
-    app = create_app(Settings(
-        database=tmp_path / "data.sqlite3", auth_required=False, secure=False,
-        allowed_hosts=("testserver",), allowed_origins=("http://testserver",),
-        start_workers=False,
-    ))
+    app = create_app(
+        Settings(
+            database=tmp_path / "data.sqlite3",
+            auth_required=False,
+            secure=False,
+            allowed_hosts=("testserver",),
+            allowed_origins=("http://testserver",),
+            start_workers=False,
+        )
+    )
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://testserver",
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
             headers={"Origin": "http://testserver"},
         ) as client,
     ):
-        client.headers["X-CSRF-Token"] = (await client.get("/api/auth/session")).json()["csrf_token"]
-        saved = await client.post("/api/config", json={
-            "expected_revision": 1, "api_key": "test", "account_number": "A-TEST",
-            "active_device_id": DEVICE, "tariff_pricing_enabled": True, "foxess_serial": SERIAL,
-            "foxess_api_key": "test", "foxess_enabled": True,
-        })
+        client.headers["X-CSRF-Token"] = (await client.get("/api/auth/session")).json()[
+            "csrf_token"
+        ]
+        saved = await client.post(
+            "/api/config",
+            json={
+                "expected_revision": 1,
+                "api_key": "test",
+                "account_number": "A-TEST",
+                "active_device_id": DEVICE,
+                "tariff_pricing_enabled": True,
+                "foxess_serial": SERIAL,
+                "foxess_api_key": "test",
+                "foxess_enabled": True,
+            },
+        )
         payload = {
-            "expected_revision": saved.json()["revision"], "investment_gbp": "1000",
-            "opening_gbp": "50", "start_date": "2026-11-26", "capacity_kwh": "20",
+            "expected_revision": saved.json()["revision"],
+            "investment_gbp": "1000",
+            "opening_gbp": "50",
+            "start_date": "2026-11-26",
+            "capacity_kwh": "20",
             "efficiency_pct": "90",
         }
         # The installation date must not be in the future on the host running the test.
@@ -211,8 +295,14 @@ async def test_settings_validate_and_require_restart(tmp_path: Path) -> None:
         result = await client.post("/api/battery/savings", json=payload)
         assert result.status_code == 200
         assert result.json()["start_date"] == "2024-11-26"
-        assert (await client.post("/api/battery/savings", json={**payload, "efficiency_pct": 0})).status_code == 422
-        assert (await client.post("/api/battery/savings", json={**payload, "capacity_kwh": 21})).status_code == 409
-        reset = await client.post("/api/battery/savings", json={**payload, "capacity_kwh": 21, "reset": True})
+        assert (
+            await client.post("/api/battery/savings", json={**payload, "efficiency_pct": 0})
+        ).status_code == 422
+        assert (
+            await client.post("/api/battery/savings", json={**payload, "capacity_kwh": 21})
+        ).status_code == 409
+        reset = await client.post(
+            "/api/battery/savings", json={**payload, "capacity_kwh": 21, "reset": True}
+        )
         assert reset.status_code == 200
         assert reset.json()["capacity_kwh"] == 21

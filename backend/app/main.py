@@ -509,10 +509,14 @@ def create_app(
             investment = int(data.investment_gbp * 100)
             opening = int(data.opening_gbp * 100)
             start = timestamp_us(
-                datetime.combine(data.start_date, time.min, tzinfo=ZoneInfo("Europe/London")).isoformat()
+                datetime.combine(
+                    data.start_date, time.min, tzinfo=ZoneInfo("Europe/London")
+                ).isoformat()
             )
             if start > now_us():
-                raise Problem(422, "invalid_battery_start", "Battery start date cannot be in the future")
+                raise Problem(
+                    422, "invalid_battery_start", "Battery start date cannot be in the future"
+                )
             if row is not None and data.reset:
                 await conn.execute("DELETE FROM battery_savings WHERE singleton=1")
                 row = None

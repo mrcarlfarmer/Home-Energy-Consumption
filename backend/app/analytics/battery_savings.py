@@ -35,15 +35,23 @@ class Inventory:
             return cls()
         data = json.loads(value)
         return cls(
-            Decimal(data["known"]), Decimal(data["unknown"]), Decimal(data["cost"]),
-            data["initialized"], data["uncertain"],
+            Decimal(data["known"]),
+            Decimal(data["unknown"]),
+            Decimal(data["cost"]),
+            data["initialized"],
+            data["uncertain"],
         )
 
     def dump(self) -> str:
-        return json.dumps({
-            "known": str(self.known), "unknown": str(self.unknown), "cost": str(self.cost),
-            "initialized": self.initialized, "uncertain": self.uncertain,
-        })
+        return json.dumps(
+            {
+                "known": str(self.known),
+                "unknown": str(self.unknown),
+                "cost": str(self.cost),
+                "initialized": self.initialized,
+                "uncertain": self.uncertain,
+            }
+        )
 
     def reset(self, soc: float | None, capacity: Decimal) -> None:
         self.known = self.cost = Decimal(0)
@@ -115,9 +123,15 @@ async def integrate(
                 continue
             a, b = left["at_us"], right["at_us"]
             last = int(b)
-            if b - a > MAX_GAP_US or any(
-                row[field] is None for row in (left, right) for field in ("charge_w", "discharge_w")
-            ) or (left["charge_w"] > 0 and left["discharge_w"] > 0):
+            if (
+                b - a > MAX_GAP_US
+                or any(
+                    row[field] is None
+                    for row in (left, right)
+                    for field in ("charge_w", "discharge_w")
+                )
+                or (left["charge_w"] > 0 and left["discharge_w"] > 0)
+            ):
                 continue
             duration = b - a
             charge, discharge = Decimal(str(left["charge_w"])), Decimal(str(left["discharge_w"]))
@@ -152,14 +166,22 @@ async def integrate_attributed(
     totals = Totals()
     if end <= start:
         return totals, None
-    snapshot = await store.tariff_snapshot(conn, config) if config["tariff_pricing_enabled"] else None
+    snapshot = (
+        await store.tariff_snapshot(conn, config) if config["tariff_pricing_enabled"] else None
+    )
     rates = (
-        (await effective_rates(store, conn, config, config["active_device_id"], start, end, snapshot)).rates
-        if snapshot else []
+        (
+            await effective_rates(
+                store, conn, config, config["active_device_id"], start, end, snapshot
+            )
+        ).rates
+        if snapshot
+        else []
     )
     ev = ev_exclusion_intervals(
         await store.ev_rows(conn, ev_source(config), max(0, start - 60_000_000), end + 60_000_000)
-        if config["home_assistant_enabled"] else []
+        if config["home_assistant_enabled"]
+        else []
     )
     capacity = Decimal(tracker["capacity_kwh"])
     efficiency = Decimal(tracker["efficiency_pct"]) / 100
@@ -240,27 +262,39 @@ async def integrate_attributed(
                     inventory.cost -= cost
                     export_known = left["export_w"] is not None and right["export_w"] is not None
                     eligible = (
-                        rate_active and rate is not None and rate.band == "ECO7_DAY"
-                        and ev_active and ev_row is not None and ev_row.power_mw == 0
+                        rate_active
+                        and rate is not None
+                        and rate.band == "ECO7_DAY"
+                        and ev_active
+                        and ev_row is not None
+                        and ev_row.power_mw == 0
                         and export_known
                     )
                     if eligible and rate is not None:
-                        exported = min(discharged, Decimal(str(left["export_w"])) * length / KWH_DIVISOR)
+                        exported = min(
+                            discharged, Decimal(str(left["export_w"])) * length / KWH_DIVISOR
+                        )
                         household_fraction = (discharged - exported) / discharged
                         totals.charge_gbp += cost * household_fraction
                         totals.avoided_gbp += known * household_fraction * rate.pence_per_kwh / 100
-                    elif not rate_active or (
-                        rate is not None and rate.band not in ("ECO7_DAY", "ECO7_NIGHT", "EV_BONUS")
-                    ) or (
-                        rate is not None and rate.band == "ECO7_DAY"
-                        and not eligible
+                    elif (
+                        not rate_active
+                        or (
+                            rate is not None
+                            and rate.band not in ("ECO7_DAY", "ECO7_NIGHT", "EV_BONUS")
+                        )
+                        or (rate is not None and rate.band == "ECO7_DAY" and not eligible)
                     ):
                         inventory.uncertain = True
                 if (
-                    rate_active and rate is not None
+                    rate_active
+                    and rate is not None
                     and rate.band in ("ECO7_DAY", "ECO7_NIGHT", "EV_BONUS")
-                    and ev_active and ev_row is not None and ev_row.power_mw == 0
-                    and left["export_w"] is not None and right["export_w"] is not None
+                    and ev_active
+                    and ev_row is not None
+                    and ev_row.power_mw == 0
+                    and left["export_w"] is not None
+                    and right["export_w"] is not None
                 ):
                     totals.priced_us += length
                 a = stop
@@ -290,7 +324,9 @@ async def archive_before(
     if matches(tracker, config):
         inventory = Inventory.load(tracker["inventory_json"])
         if tracker["accounting_version"] == 2:
-            delta, cursor = await integrate_attributed(store, conn, tracker, config, cutoff, inventory)
+            delta, cursor = await integrate_attributed(
+                store, conn, tracker, config, cutoff, inventory
+            )
         else:
             delta, cursor = await integrate(store, conn, tracker, config, cutoff)
         if cursor is not None:
@@ -327,7 +363,11 @@ async def archive_before(
                         conn,
                         "SELECT max(at_us) FROM battery_readings "
                         "WHERE serial=? AND at_us<=? AND at_us>=?",
-                        (tracker["serial"], tracker["cursor_us"], tracker["cursor_us"] - MAX_GAP_US),
+                        (
+                            tracker["serial"],
+                            tracker["cursor_us"],
+                            tracker["cursor_us"] - MAX_GAP_US,
+                        ),
                     )
                 )[0]
                 if boundary is not None:
@@ -344,16 +384,21 @@ async def status(store: "Store", at: int | None = None) -> dict[str, Any]:
             return {"configured": False}
         tracker = dict(row)
         config = dict(await one(conn, "SELECT * FROM app_config WHERE singleton=1"))
-        start_date = datetime.fromisoformat(iso(tracker["start_us"])).astimezone(
-            ZoneInfo("Europe/London")
-        ).date().isoformat()
+        start_date = (
+            datetime.fromisoformat(iso(tracker["start_us"]))
+            .astimezone(ZoneInfo("Europe/London"))
+            .date()
+            .isoformat()
+        )
         settings = {
             "investment_gbp": tracker["investment_pence"] / 100,
             "opening_gbp": tracker["opening_pence"] / 100,
             "from": iso(tracker["start_us"]),
             "start_date": start_date,
             "capacity_kwh": float(tracker["capacity_kwh"]) if tracker["capacity_kwh"] else None,
-            "efficiency_pct": float(tracker["efficiency_pct"]) if tracker["efficiency_pct"] else None,
+            "efficiency_pct": float(tracker["efficiency_pct"])
+            if tracker["efficiency_pct"]
+            else None,
         }
         if not matches(tracker, config):
             return {
