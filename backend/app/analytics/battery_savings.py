@@ -246,11 +246,6 @@ async def integrate_attributed(
                         inventory.unknown += deliverable
                         inventory.uncertain = True
                 stored = inventory.known + inventory.unknown
-                if stored > capacity * Decimal("1.02"):
-                    inventory.reset(right["soc_pct"], capacity)
-                    inventory.uncertain = True
-                    a = b
-                    continue
                 if discharged:
                     fraction = min(Decimal(1), discharged / stored) if stored > 0 else Decimal(0)
                     known = inventory.known * fraction
@@ -298,6 +293,17 @@ async def integrate_attributed(
                 ):
                     totals.priced_us += length
                 a = stop
+            stored = inventory.known + inventory.unknown
+            if stored > capacity * Decimal("1.02"):
+                soc = right["soc_pct"]
+                if soc is not None and soc > 0:
+                    # The measured charge still cost the same even if less energy is deliverable.
+                    scale = capacity * Decimal(str(soc)) / (100 * stored)
+                    inventory.known *= scale
+                    inventory.unknown *= scale
+                else:
+                    inventory.reset(soc, capacity)
+                inventory.uncertain = True
     return totals, last
 
 
