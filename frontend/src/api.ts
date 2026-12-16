@@ -54,6 +54,7 @@ export type BatterySavings =
       charge_cost_gbp: number | null; avoided_cost_gbp: number | null;
       tracked_savings_gbp: number | null; total_savings_gbp: number | null; roi_pct: number | null;
       remaining_gbp: number | null; payback_days: number | null; breakeven_at: string | null;
+      forecast_note: string | null;
       coverage_pct: number; price_coverage_pct: number; attribution_incomplete: boolean;
       start_date: string; capacity_kwh: number; efficiency_pct: number };
 export interface ChargerStatus {

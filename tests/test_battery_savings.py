@@ -3,11 +3,11 @@ from pathlib import Path
 
 import httpx
 import pytest
-from app.analytics.battery_savings import status
+from app.analytics.battery_savings import Inventory, status
 from app.db.store import Store, one
 from app.home_assistant import ev_source
 from app.main import create_app
-from app.models import ConfigUpdate, TariffRate, tariff_source
+from app.models import ConfigUpdate, TariffRate, iso, tariff_source
 from app.settings import Settings
 from app.storage import DAY_US
 from conftest import DEVICE
@@ -109,6 +109,77 @@ async def test_efficiency_and_unknown_opening_are_allocated_proportionally(store
     assert result["charge_cost_gbp"] == pytest.approx(0.70 * 12 / 14)
     assert result["attribution_incomplete"]
     assert result["payback_days"] is None
+
+
+@pytest.fixture
+async def forecast_store(store: Store) -> Store:
+    await setup_tracker(store)
+    async with store.write() as conn:
+        await conn.execute(
+            "UPDATE battery_savings SET avoided_gbp='18',charge_gbp='4',opening_pence=2000,"
+            "inventory_json=?",
+            (Inventory(uncertain=True).dump(),),
+        )
+    return store
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "evidence_shortfall", "blocked_by"),
+    [
+        (7 * DAY_US, 0, None),
+        (7 * DAY_US, 1, "80%"),
+        (7 * DAY_US - 1, 0, "7 days"),
+    ],
+)
+async def test_payback_evidence_thresholds(
+    forecast_store: Store, elapsed: int, evidence_shortfall: int, blocked_by: str | None
+) -> None:
+    at = START + elapsed
+    async with forecast_store.write() as conn:
+        await conn.execute(
+            "UPDATE battery_savings SET cursor_us=?,observed_us=?,priced_us=?",
+            (at, elapsed * 9 // 10, elapsed * 4 // 5 - evidence_shortfall),
+        )
+    result = await status(forecast_store, at)
+    assert result["attribution_incomplete"]
+    assert result["total_savings_gbp"] == 34
+    if blocked_by:
+        assert result["payback_days"] is None
+        assert result["breakeven_at"] is None
+        assert blocked_by in result["forecast_note"]
+    else:
+        # GBP 66 still to recover; GBP 14 tracked over 7 elapsed days, not 5.6 evidence days.
+        assert result["payback_days"] == 33
+        assert result["breakeven_at"] == iso(at + 33 * DAY_US)
+
+
+@pytest.mark.parametrize(
+    ("avoided", "investment_pence", "expected_days", "note"),
+    [
+        ("4", 10_000, None, "not positive"),
+        ("4.01", 10_000, None, "100 years"),
+        ("18", 3000, 0, None),
+    ],
+)
+async def test_payback_handles_unusable_rates_and_already_reached_payback(
+    forecast_store: Store,
+    avoided: str,
+    investment_pence: int,
+    expected_days: int | None,
+    note: str | None,
+) -> None:
+    at = START + 7 * DAY_US
+    async with forecast_store.write() as conn:
+        await conn.execute(
+            "UPDATE battery_savings SET cursor_us=?,observed_us=?,priced_us=?,"
+            "avoided_gbp=?,investment_pence=?",
+            (at, 7 * DAY_US, 6 * DAY_US, avoided, investment_pence),
+        )
+    result = await status(forecast_store, at)
+    assert result["payback_days"] == expected_days
+    assert result["breakeven_at"] is None
+    if note:
+        assert note in result["forecast_note"]
 
 
 @pytest.mark.parametrize("measured_soc", [90, None])
