@@ -1,6 +1,6 @@
 # Home Energy Monitor
 
-A private Octopus Home Mini electricity dashboard for a Raspberry Pi running 64-bit Linux and Docker. One non-root container serves the bundled web UI over HTTPS by default, collects telemetry in the background and stores it in SQLite WAL. An explicit trusted-LAN HTTP mode is available without certificates.
+A private Octopus Home Mini electricity dashboard for an x86-64 host running Linux and Docker. One non-root container serves the bundled web UI over HTTPS by default, collects telemetry in the background and stores it in SQLite WAL. An explicit trusted-LAN HTTP mode is available without certificates.
 
 ## Features
 
@@ -15,7 +15,7 @@ A private Octopus Home Mini electricity dashboard for a Raspberry Pi running 64-
 - Live Ohme plug and charging status, with current and upcoming charging windows when Ohme supplies a plan.
 - Settings for API-key replacement, account/meter discovery, connectivity testing and polling control; password-protected by default, with explicit password-free LAN access available.
 - Always-on collection, restart-safe gap recovery, bounded storage, 30-day raw / 396-day five-minute / ten-year daily history, and gap/coverage reporting with local-calendar/DST handling.
-- ARM64/AMD64 multi-stage builds, hash-locked dependencies and a 140 MiB container memory guardrail.
+- Verified AMD64 container builds, hash-locked dependencies and a 140 MiB container memory guardrail.
 
 **Measurement limitations:** this is sampled grid import, not necessarily total household demand when solar/batteries supply power. Missing telemetry is unknown, not zero. Results are estimates, not billing reconciliation, an inverter installation design or a G98/G99 compliance decision.
 
@@ -59,9 +59,9 @@ incomplete; they are not treated as zero-cost energy. Summaries and the remainin
 cost inventory persist after raw samples expire. See
 [battery savings methodology](docs/analytics-methodology.md#battery-savings-and-payback).
 
-## Run on a Raspberry Pi
+## Run on a Linux host
 
-**No Pi build required:** [GitHub Actions publishes verified ARM64/AMD64 images to GHCR](docs/registry-deployment.md). Select a successful run's digest and let Portainer download it. Private packages use a read-only package token stored in Portainer; publishing uses GitHub's automatic token. Your Octopus key stays in the Pi's private database, never in the image or build pipeline.
+[GitHub Actions publishes verified `linux/amd64` images to GHCR](docs/registry-deployment.md). Select a successful run's digest and let Portainer download it. Private packages use a read-only package token stored in Portainer; publishing uses GitHub's automatic token. Your Octopus key stays in the host's private database, never in the image or build pipeline.
 
 **Using Portainer?** Both stacks now protect the entire dashboard with a username and password. Use the [certificate-free HTTP guide](docs/portainer-http-installation.md) or [HTTPS guide](docs/portainer-installation.md). Default username: `admin`; passwords are supplied through a private runtime file. HTTP credentials remain unencrypted, so use HTTPS for transport security.
 
@@ -72,9 +72,9 @@ deploying this version. The shipped stacks refuse unbounded data directories.
 Follow [storage management and migration](docs/storage-management.md), including
 setting `ENERGY_DATA_DIRECTORY` for Compose.
 
-1. Install Docker Engine and the Compose plugin on a **64-bit** OS.
+1. Install Docker Engine and the Compose plugin on **x86-64 Linux**.
 2. Follow [deployment](docs/deployment.md) to create an administrator password file and a locally trusted HTTPS certificate. Never put real secrets in Git.
-3. Copy `.env.example` to `.env`, set your Pi's LAN address, certificate paths, trusted hostnames and HTTPS origins.
+3. Copy `.env.example` to `.env`, set your host's LAN address, certificate paths, trusted hostnames and HTTPS origins.
 4. Set the build version from Git and run `docker compose up -d --build`, following the [deployment commands](docs/deployment.md).
 5. Open your configured HTTPS address on port 8443, sign in and enter your Octopus API key/account. Test connectivity to discover the electricity meter, select it, then save with polling enabled.
 
@@ -86,7 +86,7 @@ Backups contain your Octopus API key, password hash and session metadata. Keep
 them private on separate protected storage, with a finite retention policy.
 Do not copy the live SQLite database alone: it uses a WAL.
 
-For the Portainer stacks, stop the collector in Portainer, then run on the Pi.
+For the Portainer stacks, stop the collector in Portainer, then run on the Docker host.
 Replace `/opt/home-energy` with your configured `ENERGY_ROOT` and use the image
 of the stopped container, not the new image. Mount separate protected backup
 storage at `/srv/home-energy-backups` first:

@@ -2,11 +2,11 @@
 
 This guide covers protected HTTPS. For certificate-free HTTP with username/password login, use the [HTTP Portainer guide](portainer-http-installation.md). Both stacks require authentication and a private password file; HTTP still leaves credentials and sessions unencrypted.
 
-For Portainer, prefer [verified GHCR images](registry-deployment.md) rather than building on the Pi. The development Compose flow below remains a local-build option. Publishing needs only GitHub's automatic token; runtime Octopus credentials stay on the Docker endpoint.
+For Portainer, prefer [verified GHCR images](registry-deployment.md) rather than building on the host. The development Compose flow below remains a local-build option. Publishing needs only GitHub's automatic token; runtime Octopus credentials stay on the Docker endpoint.
 
 ## Prerequisites
 
-Use a Raspberry Pi with a 64-bit Linux OS, Docker Engine and the Docker Compose
+Use an x86-64 Linux host with Docker Engine and the Docker Compose
 plugin. Keep host time synchronized. Store `/data` on a dedicated bounded local
 filesystem, preferably SSD or high-endurance storage, not NFS/SMB.
 **Before installing or upgrading**, follow [bounded storage preparation and database
@@ -30,7 +30,7 @@ unset PASSWORD
 
 Use a long unique password. It bootstraps the administrator hash only on the first database initialization. Updating this file after initialization does not change an existing password; use the reset procedure in the operations guide.
 
-Obtain a certificate from your trusted local CA, with SANs for the DNS names and/or IP addresses that you will actually visit. The Pi's reserved LAN address is `192.168.1.2` and the chosen hostname is `home.energy`. For example, using an already installed `mkcert`:
+Obtain a certificate from your trusted local CA, with SANs for the DNS names and/or IP addresses that you will actually visit. The example host's reserved LAN address is `192.168.1.2` and the chosen hostname is `home.energy`. For example, using an already installed `mkcert`:
 
 ```sh
 mkcert -install
@@ -55,7 +55,7 @@ Copy `.env.example` to `.env` and set:
 
 | Variable | Meaning |
 |---|---|
-| `LAN_BIND_ADDRESS` | The Pi LAN IP to bind, not `0.0.0.0` |
+| `LAN_BIND_ADDRESS` | The host LAN IP to bind, not `0.0.0.0` |
 | `APP_ALLOWED_HOSTS` | Comma-separated exact hostnames/IPs, without scheme/port |
 | `APP_ALLOWED_ORIGINS` | Comma-separated HTTPS origins including `:8443` |
 | `ADMIN_PASSWORD_SECRET_FILE` | Host path to the bootstrap password file |
@@ -84,7 +84,7 @@ before starting; the storage preparation helper provisions this.
 
 Only port 8443 is published. Restrict it with the host firewall to the trusted LAN. Do not create router port-forwarding rules. For future remote access use an authenticated VPN/HTTPS access layer and deliberately revise the trusted Host/Origin configuration.
 
-Other containers can share the Pi's IP using different published ports. If 8443 is already occupied, the [Portainer stack](portainer-installation.md) supports a different `HTTPS_PORT` and derives the matching trusted origins automatically; this development Compose file uses a fixed 8443 mapping. Keep `home.energy` dedicated to this application: cookies and HSTS are hostname-scoped, not isolated by port.
+Other containers can share the host's IP using different published ports. If 8443 is already occupied, the [Portainer stack](portainer-installation.md) supports a different `HTTPS_PORT` and derives the matching trusted origins automatically; this development Compose file uses a fixed 8443 mapping. Keep `home.energy` dedicated to this application: cookies and HSTS are hostname-scoped, not isolated by port.
 
 ## First login
 
@@ -101,14 +101,12 @@ The **Dark mode** switch is available on the sign-in page and dashboard; its pre
 
 The Compose limit is **140 MiB = 146,800,640 bytes**, below 150 decimal MB. Swap is not available to hide an oversized process where Docker enforces the configured limits. The root filesystem is read-only, `/tmp` is an 8 MiB tmpfs, all capabilities are dropped and new privileges are disabled.
 
-This limit is a guardrail, not a native Pi benchmark. See validation results before treating the resource target as certified. Docker daemon/host OS and the client browser consume additional memory outside the application container.
+This limit is a guardrail, not a host benchmark. See validation results before treating the resource target as certified. Docker daemon/host OS and the client browser consume additional memory outside the application container.
 
-Buildx can build both targets in CI. To load a single target into a classic local Docker image store:
+CI builds `linux/amd64`. To load the same platform into a local Docker image store:
 
 ```sh
-docker buildx build --platform linux/arm64 --load \
+docker buildx build --platform linux/amd64 --load \
   --build-arg APP_BUILD_VERSION="$(git rev-list --count HEAD)-$(git rev-parse --short=12 HEAD)" \
-  -t home-energy-monitor:arm64 .
+  -t home-energy-monitor:amd64 .
 ```
-
-For an AMD64 host, ARM64 execution/building requires native remote hardware or a QEMU-capable builder. Do not interpret emulated performance as real Pi performance.

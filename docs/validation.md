@@ -7,7 +7,7 @@
 - API tests exercise authentication, redaction, CSRF, optimistic settings revisions and range bounds.
 - Storage tests exercise SQLite WAL, cancellation/reader reuse and a consistent backup/integrity check.
 - Chromium tests use the real FastAPI/SSE server with synthetic telemetry: login, live state, chart rendering, settings, presets, missing data and logout.
-- CI checks Python formatting/lint/types/tests, the TypeScript/frontend build, Chromium scenarios and AMD64/ARM64 image builds.
+- CI checks Python formatting/lint/types/tests, the TypeScript/frontend build, Chromium scenarios and the `linux/amd64` image build.
 
 ## Continuous collection and bounded retention update (2026-10-14)
 
@@ -77,10 +77,10 @@ Reproduce the disposable-data workload with `tests/performance/seed_history.py`,
 
 ## Outstanding release gates
 
-These cannot be replaced by mocked tests or an AMD64/emulated workload:
+These require real provider data or testing on the actual deployment host:
 
 1. **A real Octopus account/meter:** verify the current device discovery relationship, authorization header, native timestamp semantics, 10-second grouping/peak interpretation, lookback and account-specific quotas. No real credentials are committed or required by CI.
-2. **A physical Raspberry Pi ARM64:** repeat the one-year workload on the intended Pi/storage/OS and prove total container-accounted memory stays below 150,000,000 bytes without OOM/restarts. Include concurrent collection, four SSE clients, login, health probes and maintenance.
+2. **Deployment hardware:** repeat the one-year workload on the intended x86-64 host, storage and OS and verify total container-accounted memory stays below 150,000,000 bytes without OOM/restarts. Include concurrent collection, four SSE clients, login, health probes and maintenance.
 3. **Deployment transport:** for default HTTPS, confirm certificate SANs/client trust and UID 10001 file access on the actual host. For explicit HTTP, confirm the trusted-LAN boundary, no public port exposure and acceptance of unencrypted browser credentials; no certificate is required.
 
-Until those gates are recorded, treat this as a working implementation with outstanding hardware/provider acceptance, not certified peak-metering accuracy or a measured universal Pi memory guarantee.
+Until those gates are recorded, treat this as a working implementation with outstanding hardware/provider acceptance, not certified peak-metering accuracy or a measured memory guarantee for every host.

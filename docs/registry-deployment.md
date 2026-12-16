@@ -1,6 +1,6 @@
 # Automated GHCR publishing and Portainer deployment
 
-GitHub Actions builds and publishes the application so the Pi only downloads an image. No Git, Node, Python development tools or Buildx are needed on the Pi. Docker Standalone, Portainer, 64-bit ARM64 Linux, local persistent storage and outbound HTTPS access to GHCR are required.
+GitHub Actions builds and publishes the application so the Docker host only downloads an image. No Git, Node, Python development tools or Buildx are needed on the host. Docker Standalone, Portainer, x86-64 Linux, local persistent storage and outbound HTTPS access to GHCR are required.
 
 **Storage upgrade gate:** the current stacks require a dedicated bounded data
 filesystem. Complete [storage preparation and database migration](storage-management.md)
@@ -9,7 +9,7 @@ assume that bounded filesystem is already mounted at `ENERGY_ROOT/data`.
 
 ## Build and publication
 
-The `Verify` workflow runs backend checks, browser scenarios and an AMD64/ARM64 container build. Only after **both verification jobs succeed**, a push to `main` publishes to:
+The `Verify` workflow runs backend checks, browser scenarios and a `linux/amd64` container build. Only after **both verification jobs succeed**, a push to `main` publishes to:
 
 ```text
 ghcr.io/mrcarlfarmer/home-energy-consumption:sha-<full-40-character-commit>
@@ -17,7 +17,7 @@ ghcr.io/mrcarlfarmer/home-energy-consumption:sha-<full-40-character-commit>
 
 Pull requests and other branches never publish. You can also run `Verify` manually from Actions on `main`; other manually selected branches only validate. After publishing a verified image, the workflow updates `:latest` only if its commit is still the current `main` head. Publication jobs are serialized, preventing an older build or rerun from overwriting a newer latest alias. If main advances during verification, the older commit image remains available but does not move `latest`. Failed verification leaves the previous alias unchanged. There are no release-version aliases.
 
-The publishing job uses GitHub's automatically provided `${{ secrets.GITHUB_TOKEN }}` with job-scoped `packages: write`. No personal publishing token or manually created repository secret is required. Source/revision labels link the package to its repository; builds include provenance and SBOM attestations. The successful run's **Summary** lists the commit tag and the exact multi-architecture manifest digest. Digest references are preferable because a tag can be overwritten by a rerun.
+The publishing job uses GitHub's automatically provided `${{ secrets.GITHUB_TOKEN }}` with job-scoped `packages: write`. No personal publishing token or manually created repository secret is required. Source/revision labels link the package to its repository; builds include provenance and SBOM attestations. The successful run's **Summary** lists the commit tag and the exact published image digest. Digest references are preferable because a tag can be overwritten by a rerun. New images are AMD64 only; existing image versions and digests are not removed.
 
 The workflow checks out full Git history and passes the commit count and
 12-character revision to Docker as `APP_BUILD_VERSION`. The sign-in page and
@@ -31,13 +31,13 @@ redeploying, check this identifier to confirm which source version is running.
 |---|---|
 | Image publishing token | GitHub Actions' automatic `GITHUB_TOKEN`; never source code |
 | Private image pull token | Portainer's registry credentials; a classic GitHub PAT with `read:packages` and access to the package |
-| Octopus API key | Enter in the running dashboard; stored in the Pi's private SQLite database |
+| Octopus API key | Enter in the running dashboard; stored in the host's private SQLite database |
 | Dashboard password | Required private file on the Docker endpoint, mounted read-only by both Portainer stacks; only its hash is stored in SQLite |
 | TLS private key | Private file on the Docker endpoint, mounted read-only for HTTPS only |
 
 The build and synthetic tests do **not** call Octopus and do not need its API key. Do not add it to Docker build arguments, build secrets, workflow environment variables or image layers. Moving the repository to private does not make an embedded credential safe. The workflow publishes generic code, not your database or runtime settings; `.dockerignore` excludes `.env`, `secrets`, `data` and SQLite files.
 
-GitHub Actions secrets are not a runtime retrieval service for the Pi. For stronger separation from database backups, a future runtime-only secret-file mode could read an owner-only (`0400`, UID 10001) file mounted read-only outside `/data`, instead of accepting/persisting the key through Settings. **That mode is not implemented by this publishing change**; currently the key remains in the private database and its backups. Docker/root administrators can read either form. A managed secret service can add access auditing and centralized rotation, at the cost of extra infrastructure. Do not delete your working database key until a replacement runtime source is implemented and verified.
+GitHub Actions secrets are not a runtime retrieval service for the deployment host. For stronger separation from database backups, a future runtime-only secret-file mode could read an owner-only (`0400`, UID 10001) file mounted read-only outside `/data`, instead of accepting/persisting the key through Settings. **That mode is not implemented by this publishing change**; currently the key remains in the private database and its backups. Docker/root administrators can read either form. A managed secret service can add access auditing and centralized rotation, at the cost of extra infrastructure. Do not delete your working database key until a replacement runtime source is implemented and verified.
 
 If a future workflow genuinely needs an external API credential, add it through **Repository Settings > Secrets and variables > Actions**, scope access to that job and never print it. This publishing pipeline deliberately has no such dependency. GitHub repository secrets are not automatically delivered to Portainer containers.
 
@@ -59,7 +59,7 @@ Before your first private-source publication, set the Actions repository variabl
 
 Public images can be pulled anonymously, but public package visibility is a separate, deliberate GitHub setting and cannot be reversed. Making the repository private later does not make a previously public package private. Review repository and package visibility independently; already downloaded images cannot be recalled.
 
-## Install on the Pi
+## Install on the Docker host
 
 Both stacks now require username/password authentication. Use the [HTTP guide](portainer-http-installation.md) to prepare its private password file before upgrading, or the [HTTPS guide](portainer-installation.md). Default username is `admin`, overridden with `ENERGY_ADMIN_USERNAME`; no password is stored in GitHub or image layers. Keep DNS `home.energy -> 192.168.1.2`.
 
@@ -71,8 +71,8 @@ sudo install -d -m 700 -o 10001 -g 10001 /opt/home-energy/data /opt/home-energy/
 ```
 
 1. Open the successful `Verify` run in GitHub Actions and copy its **Exact Portainer image** from the Summary. Wait for publication to finish; a source commit existing does not mean its image exists.
-2. Select the Pi's Portainer Docker Standalone environment. Add/edit the `home-energy` stack using [deploy/portainer-http-stack.yml](../deploy/portainer-http-stack.yml). Do not start a second collector against the same data or meter.
-3. Set the variables below, replacing the digest placeholder with the published reference:
+2. Select the host's Portainer Docker Standalone environment. Add/edit the `home-energy` stack using [deploy/portainer-http-stack.yml](../deploy/portainer-http-stack.yml). Do not start a second collector against the same data or meter.
+3. Set the variables below, replacing the digest placeholder with the published reference. `PI_LAN_IP` still names the Docker host's LAN IPv4 address; the variable name has not changed.
 
 ```dotenv
 ENERGY_IMAGE=ghcr.io/mrcarlfarmer/home-energy-consumption@sha256:REPLACE_WITH_PUBLISHED_DIGEST
@@ -84,7 +84,7 @@ ENERGY_ADMIN_USERNAME=admin
 HTTP_PORT=8080
 ```
 
-For HTTPS use the original stack and `HTTPS_PORT=8443` instead, plus its existing private file preparation. Both stacks request `linux/arm64`; GHCR's multi-architecture manifest supplies the appropriate image. Neither embeds runtime credentials.
+For HTTPS use the original stack and `HTTPS_PORT=8443` instead, plus its existing private file preparation. Both stacks request `linux/amd64`. If your stack was pasted into Portainer's Web editor, update it to the current YAML before deploying; changing the image alone leaves the old platform setting in place. Neither stack embeds runtime credentials.
 
 4. Deploy/update the stack. The default `missing` pull policy downloads the chosen reference if absent, reusing an identical pinned image if present. Portainer may also offer **Re-pull image and redeploy**; enable it when deliberately refreshing a tag. Do not set `never` for an image that has not been downloaded.
 5. Confirm the container is healthy and running the intended reference. Open `http://home.energy:8080`, sign in as `admin` (or your configured username), check settings/history and verify fresh telemetry with polling enabled. A successful deployment request alone is not a health check.
@@ -97,7 +97,7 @@ Both Portainer stacks set `container_name: home-energy`, rather than Compose's g
 
 The same Compose files work with Portainer's **Git repository** option; no `build:` section, relative data mounts or additional YAML file is needed. Portainer downloads the stack definition from Git and the application image from GHCR separately. The repository URL/branch/path are Portainer settings, not Compose properties.
 
-For a new stack select the Pi's Docker Standalone environment, then **Stacks > Add stack > Git repository**, with name `home-energy`. Depending on Portainer version, enter the repository fields directly or first create/select a Git source under App Delivery:
+For a new stack select the host's Docker Standalone environment, then **Stacks > Add stack > Git repository**, with name `home-energy`. Depending on Portainer version, enter the repository fields directly or first create/select a Git source under App Delivery:
 
 | Portainer field | Value |
 |---|---|
@@ -121,7 +121,7 @@ ENERGY_ADMIN_USERNAME=admin
 HTTP_PORT=8080
 ```
 
-For exact-version deployment, use a published digest and `ENERGY_PULL_POLICY=missing`. Keep the data directory on the Pi, outside Portainer's Git checkout. Deploy and verify container `home-energy` is healthy and existing settings/history remain present.
+For exact-version deployment, use a published digest and `ENERGY_PULL_POLICY=missing`. Keep the data directory on the Docker host, outside Portainer's Git checkout. Deploy and verify container `home-energy` is healthy and existing settings/history remain present.
 
 **Migrating an existing Web editor stack:** do not deploy another stack alongside it. First take a consistent database backup, record its variables and image digest, and save its current YAML. If your Portainer version offers a supported source-change option, use it for the existing stack. Otherwise remove the existing stack/its container in Portainer and recreate `home-energy` using the Git fields above, with the exact same `/opt/home-energy/data` bind mount. This causes a brief collection outage. Do not delete the host data directory, select volume/data removal, or start a second collector. The bind-mounted database survives container/stack recreation; the Git checkout is not where it is stored.
 
@@ -146,17 +146,17 @@ Use your selected `GHCR_PACKAGE` image path instead if you publish to a differen
 
 ## Upgrade and rollback
 
-Publishing is automated; deployment is intentionally manual. There are no internet-facing webhooks or automatic Pi updates.
+Publishing is automated; deployment is intentionally manual. There are no internet-facing webhooks or automatic host updates.
 
-Take a private consistent database backup using the [backup procedure](portainer-installation.md#8-backups-upgrades-and-recovery). For a one-off CLI backup, use the image currently running on the Pi; a private image must already be cached or the Pi's CLI needs its own registry login (Portainer credentials are not automatically shared with `docker login`).
+Take a private consistent database backup using the [backup procedure](portainer-installation.md#8-backups-upgrades-and-recovery). For a one-off CLI backup, use the image currently running on the Docker host; a private image must already be cached or the host's CLI needs its own registry login (Portainer credentials are not automatically shared with `docker login`).
 
-Record the old image digest. Change only `ENERGY_IMAGE` to a new successful run's digest, preserve the data mount and other variables, and update the same stack. Confirm health, telemetry and retained history. Reload older browser clients after this username-login upgrade.
+Record the old image digest. Set `ENERGY_IMAGE` to a new successful run's digest and update the same stack using the current YAML, preserving the data mount and other variables. Confirm health, telemetry and retained history. Reload older browser clients after a username-login upgrade.
 
 Retain old image versions and compatible database backups. Reverting the reference is sufficient only when the database schema remains compatible; a schema-changing rollback may require restoring its matching backup while stopped. Never delete the data directory or run two app containers against it. Do not remove old GHCR versions that you still need for rollback.
 
 ## Local-build fallback
 
-The existing [native Pi build instructions](portainer-installation.md#2-build-the-image-on-the-pi) remain an offline/registry-independent alternative. Use a local versioned image name and **`ENERGY_PULL_POLICY=never`**. This prevents Docker trying to find your local tag on Docker Hub. Keep that policy when using the image-transfer route.
+The [local AMD64 build instructions](portainer-installation.md#2-build-the-image-locally) are a registry-independent alternative. Use a local versioned image name and **`ENERGY_PULL_POLICY=never`**. This prevents Docker trying to find your local tag on Docker Hub.
 
 ## Troubleshooting
 
@@ -166,9 +166,9 @@ The existing [native Pi build instructions](portainer-installation.md#2-build-th
 | GHCR write denied | Job has `packages: write`; package Actions access includes this repository; account/package policy permits publishing |
 | Unauthorized/private image pull | Correct Portainer registry username, classic PAT, package read access, SSO and token expiry |
 | Manifest unknown | Use a completed run's published tag/digest, not a commit whose publication is pending/failed |
-| No ARM64 manifest | Use this pipeline's multi-architecture application reference, not an attestation manifest or old AMD64 image |
+| No matching platform manifest | Use an x86-64 Docker endpoint and the published image digest from the run summary, not an attestation digest. Check that the stack requests `linux/amd64`. |
 | Old application after update | Check actual image reference/digest, change `ENERGY_IMAGE`, and recreate the stack |
-| Missing password bind mount | Create `${ENERGY_ROOT}/secrets/admin-password` on the Pi before deployment, owned by UID/GID 10001 with mode 0400; see the HTTP guide |
+| Missing password bind mount | Create `${ENERGY_ROOT}/secrets/admin-password` on the Docker host before deployment, owned by UID/GID 10001 with mode 0400; see the HTTP guide |
 | New file password rejected | Existing database hashes are retained; use `docker exec -it home-energy energy-admin password-reset` interactively |
 | SSL protocol error on port 8080 | HTTP stack requires `http://`, not `https://`; remembered HSTS may require using the IP URL |
 
