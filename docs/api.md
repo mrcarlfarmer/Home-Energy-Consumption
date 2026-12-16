@@ -92,10 +92,13 @@ protections apply.
 investment, opening balance, start, available priced energy/costs, estimated
 known savings, net ROI, remaining amount, sample and price coverage, estimated
 countdown in days and UTC breakeven timestamp, and `attribution_incomplete`.
-Price coverage includes EV and export evidence. Values needing unavailable
-pricing or a positive savings rate are null. `available: false` with a warning
-indicates an identity mismatch; without a warning it indicates no priced
-intervals. Figures use the assumptions and limitations documented in
+`forecast_note` describes the forecast basis or why payback cannot be projected.
+The forecast requires at least seven elapsed days and usable tariff, EV and
+export evidence for at least 80% of elapsed tracking time. `price_coverage_pct`
+still reports evidence as a share of observed battery time. Values needing
+unavailable pricing or a positive savings rate are null. `available: false`
+with a warning indicates an identity mismatch; without a warning it indicates
+no priced intervals. Figures use the assumptions and limitations documented in
 [battery savings methodology](analytics-methodology.md#battery-savings-and-payback).
 
 `POST /api/battery/recovery` accepts `expected_revision`, RFC3339 `from` and

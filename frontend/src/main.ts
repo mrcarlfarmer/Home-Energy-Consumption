@@ -489,9 +489,15 @@ async function loadBatterySavings(fill = false): Promise<void> {
     text("battery-savings-countdown", data.payback_days == null ? "Unavailable"
       : data.payback_days === 0 ? "Estimated payback reached"
       : `${number(Math.ceil(data.payback_days), 0)} days`);
-    text("battery-savings-date", data.breakeven_at ? new Date(data.breakeven_at).toLocaleDateString() : "Unavailable");
+    text("battery-savings-date", data.breakeven_at ? new Date(data.breakeven_at).toLocaleDateString()
+      : data.payback_days === 0 ? "Not recorded" : "Unavailable");
     text("battery-savings-results", data.available
-      ? `Since ${new Date(data.from).toLocaleString()}: peak household import avoided ${money(data.avoided_cost_gbp)}, less allocated charging ${money(data.charge_cost_gbp)}. Battery sample coverage ${number(data.coverage_pct, 1)}%; tariff, EV and export evidence coverage ${number(data.price_coverage_pct, 1)}%. ${data.attribution_incomplete ? "Some energy or periods could not be attributed; savings are incomplete." : "Missing periods are not included."}`
+      ? [
+        `Since ${new Date(data.from).toLocaleString()}: peak household import avoided ${money(data.avoided_cost_gbp)}, less allocated charging ${money(data.charge_cost_gbp)}.`,
+        `Battery sample coverage ${number(data.coverage_pct, 1)}%; tariff, EV and export evidence covers ${number(data.price_coverage_pct, 1)}% of sampled time.`,
+        data.attribution_incomplete ? "Some energy or periods could not be attributed; savings are incomplete." : "Missing periods are not included.",
+        data.forecast_note,
+      ].filter(Boolean).join(" ")
       : "No intervals with tariff, EV and export evidence are available yet. Check FoxESS, tariff pricing and EV history.");
   } catch (error) {
     if (current !== generation || request !== batterySavingsRequestId) return;

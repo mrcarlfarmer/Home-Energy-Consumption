@@ -184,9 +184,12 @@ a lower bound. No monetary figure is shown without evidence-covered intervals.
 The archived inventory and totals survive raw sample expiry but cannot be
 revised using later corrections.
 
-A positive tracked average, excluding opening savings, is projected only if
-sample and evidence coverage are at least 99% and attribution has not been
-incomplete. The forecast divides tracked savings by elapsed tracking time.
+A positive tracked average, excluding opening savings, is projected after at
+least seven elapsed days if 80% or more of all elapsed tracking time has both
+battery samples and usable tariff, EV and export evidence. Incomplete energy
+attribution is flagged but does not by itself block the forecast. The forecast
+divides tracked savings by elapsed tracking time, including gaps, without
+assuming any savings in missing periods.
 No forecast is shown for a nonpositive rate or a projection beyond 100 years;
 an already-paid-back balance with sufficient evidence has a zero countdown but
 no invented historical breakeven date. Future use, rates and degradation remain

@@ -36,7 +36,8 @@ test("battery savings settings and estimated payback", async ({ page }) => {
       investment_gbp: 1000, opening_gbp: 100, charge_kwh: 10, discharge_kwh: 9,
       charge_cost_gbp: 1, avoided_cost_gbp: 4, tracked_savings_gbp: 3, total_savings_gbp: 103,
       roi_pct: -89.7, remaining_gbp: 897, payback_days: 299, breakeven_at: "2026-10-28T00:00:00Z",
-      coverage_pct: 100, price_coverage_pct: 100, attribution_incomplete: false,
+      coverage_pct: 97.3, price_coverage_pct: 90.6, attribution_incomplete: true,
+      forecast_note: "Payback projects tracked savings per elapsed day without filling data gaps.",
       start_date: "2026-01-01", capacity_kwh: 20, efficiency_pct: 90,
     } : { configured: false } });
   });
@@ -54,6 +55,9 @@ test("battery savings settings and estimated payback", async ({ page }) => {
   await expect(page.locator("#battery-savings-total")).toHaveText("£103.00");
   await expect(page.locator("#battery-savings-roi")).toHaveText("-89.7%");
   await expect(page.locator("#battery-savings-countdown")).toHaveText("299 days");
+  await expect(page.locator("#battery-savings-date")).toContainText("2026");
+  await expect(page.locator("#battery-savings-results")).toContainText("savings are incomplete");
+  await expect(page.locator("#battery-savings-results")).toContainText("without filling data gaps");
 });
 
 test("FoxESS settings redact the key and show sampled battery data", async ({ page }) => {

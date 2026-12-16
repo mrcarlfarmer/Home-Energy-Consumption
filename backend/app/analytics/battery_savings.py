@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 MAX_GAP_US = 15 * 60 * 1_000_000
 KWH_DIVISOR = Decimal(3_600_000_000_000)
+MIN_FORECAST_DAYS = 7
+MIN_FORECAST_EVIDENCE_PCT = 80
 
 
 @dataclass
@@ -433,20 +435,29 @@ async def status(store: "Store", at: int | None = None) -> dict[str, Any]:
     remaining = max(Decimal(0), investment - savings)
     days: float | None = None
     date: str | None = None
-    forecast_evidence = (
-        elapsed > 0
-        and total.observed_us >= elapsed * 0.99
-        and total.priced_us >= total.observed_us * 0.99
-        and not inventory.uncertain
-    )
-    if available and remaining == 0 and forecast_evidence:
-        days = 0
-    elif available and net > 0 and forecast_evidence:
-        estimate_us = remaining * Decimal(elapsed) / net
-        # Avoid overflow for very slow or negative projected savings.
-        if estimate_us <= Decimal(36525 * DAY_US):
-            days = float(estimate_us / DAY_US)
-            date = iso(at + int(estimate_us))
+    forecast_note: str | None = None
+    if available:
+        if elapsed < MIN_FORECAST_DAYS * DAY_US:
+            forecast_note = f"Payback needs at least {MIN_FORECAST_DAYS} days of tracking."
+        elif total.priced_us * 100 < elapsed * MIN_FORECAST_EVIDENCE_PCT:
+            forecast_note = (
+                f"Payback needs usable tariff, EV and export evidence for at least "
+                f"{MIN_FORECAST_EVIDENCE_PCT}% of tracking time."
+            )
+        elif remaining == 0:
+            days = 0
+        elif net <= 0:
+            forecast_note = "Payback is unavailable because tracked savings are not positive."
+        else:
+            estimate_us = remaining * Decimal(elapsed) / net
+            if estimate_us <= 36525 * DAY_US:
+                days = float(estimate_us / DAY_US)
+                date = iso(at + int(estimate_us))
+                forecast_note = (
+                    "Payback projects tracked savings per elapsed day without filling data gaps."
+                )
+            else:
+                forecast_note = "Projected payback exceeds 100 years."
     return {
         "configured": True,
         "available": available,
@@ -464,6 +475,7 @@ async def status(store: "Store", at: int | None = None) -> dict[str, Any]:
         "remaining_gbp": float(remaining) if available else None,
         "payback_days": days,
         "breakeven_at": date,
+        "forecast_note": forecast_note,
         "coverage_pct": 100 * total.observed_us / elapsed if elapsed else 0,
         "price_coverage_pct": 100 * total.priced_us / total.observed_us if total.observed_us else 0,
         "attribution_incomplete": inventory.uncertain or inventory.unknown > 0,
