@@ -111,6 +111,42 @@ async def test_efficiency_and_unknown_opening_are_allocated_proportionally(store
     assert result["payback_days"] is None
 
 
+@pytest.mark.parametrize("measured_soc", [90, None])
+async def test_capacity_overflow_uses_measured_soc_without_erasing_known_cost(
+    store: Store, measured_soc: int | None
+) -> None:
+    await setup_tracker(store, opening_soc=25)
+    config = await store.config()
+    switch = START + STEP - 10_000_000
+    await store.save_tariff_rates(
+        config,
+        START,
+        START + 2 * STEP,
+        [
+            TariffRate(START, switch, Decimal("7"), "test", "ECO7_NIGHT"),
+            TariffRate(switch, START + STEP, Decimal("10"), "test", "ECO7_NIGHT"),
+            TariffRate(START + STEP, START + 2 * STEP, Decimal("30"), "test", "ECO7_DAY"),
+        ],
+        {},
+    )
+    async with store.write() as conn:
+        await conn.execute("UPDATE battery_readings SET charge_w=192000 WHERE at_us=?", (START,))
+        await conn.execute(
+            "UPDATE battery_readings SET soc_pct=? WHERE at_us=?", (measured_soc, START + STEP)
+        )
+    result = await status(store, START + 2 * STEP)
+    assert result["attribution_incomplete"]
+    if measured_soc is None:
+        assert result["tracked_savings_gbp"] == 0
+    else:
+        # Reconcile 16 kWh known and 5 kWh unknown to 18 kWh, then discharge 12 kWh.
+        assert result["avoided_cost_gbp"] == pytest.approx(12 * 16 / 21 * 0.30)
+        assert result["charge_cost_gbp"] == pytest.approx(16 * (29 * 0.07 + 0.10) / 30 * 12 / 18)
+        assert result["price_coverage_pct"] == 100
+    await store.compact(at=START + store.policy.raw_days * DAY_US + STEP)
+    assert await status(store, START + 2 * STEP) == result
+
+
 async def test_remaining_energy_carries_into_next_cycle_and_survives_expiry(store: Store) -> None:
     await setup_tracker(store)
     config = await store.config()

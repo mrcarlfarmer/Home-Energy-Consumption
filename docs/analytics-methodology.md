@@ -155,9 +155,13 @@ price. Unpriced charges enter the unknown-cost inventory. Known and unknown
 energy are assumed to mix proportionally; discharging removes the same
 proportion of each and of the known inventory's cost. This is an estimate,
 not a measurement of battery chemistry or actual charge/discharge losses.
-After a data gap or an inconsistent inventory, known costs are discarded and the
-next measured state of charge is treated as unknown. Missing state of charge
-prevents attribution until it is available.
+If modeled inventory exceeds usable capacity by more than 2%, the tracker
+scales both energy balances to the measured state of charge at the end of the
+sample interval. This preserves their proportions and the cost of measured
+charging, but marks attribution incomplete. If that measurement is missing
+or empty, the inconsistent inventory is discarded. After a data gap, the
+next measured state of charge is treated as unknown. If a reset has no state
+of charge, attribution cannot resume until one is measured.
 
 Only discharge at an effective `ECO7_DAY` rate counts. Effective off-peak and
 inferred EV bonus periods are excluded. Tariff intervals without a defined
