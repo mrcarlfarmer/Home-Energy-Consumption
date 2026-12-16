@@ -1,4 +1,4 @@
-# Raspberry Pi installation with Portainer
+# Linux installation with Portainer
 
 **Want no certificates?** Use the [username-protected HTTP guide](portainer-http-installation.md). Both stacks now require login; HTTP is still unencrypted. Default username is `admin`, configurable with `ENERGY_ADMIN_USERNAME`.
 
@@ -11,61 +11,58 @@ rather than overwriting its current database.
 
 ## Deployment choices
 
-**Recommended: download a verified image from GHCR**, using the [automated publishing and registry deployment guide](registry-deployment.md). This eliminates Git/Buildx and local builds on the Pi. Continue below for HTTPS files, storage and migration; replace local `ENERGY_IMAGE` examples with the published digest and set `ENERGY_PULL_POLICY=missing`. For private packages add read-only registry credentials in Portainer.
+**Recommended: download a verified image from GHCR**, using the [automated publishing and registry deployment guide](registry-deployment.md). This eliminates Git/Buildx and local builds on the host. Continue below for HTTPS files, storage and migration; replace local `ENERGY_IMAGE` examples with the published digest and set `ENERGY_PULL_POLICY=missing`. For private packages add read-only registry credentials in Portainer.
 
-This plan uses **Portainer with a Docker Standalone environment on a 64-bit Raspberry Pi**, one application container, native HTTPS and persistent local storage. It does not deploy anything automatically. If the environment is Docker Swarm, do not use this stack unchanged.
+This guide uses **Portainer with a Docker Standalone environment on x86-64 Linux**, one application container, native HTTPS and persistent local storage. It does not deploy anything automatically. If the environment is Docker Swarm, do not use this stack unchanged.
 
-The local-build fallback below builds the ARM64 image on the Pi, then uses [the Portainer stack](../deploy/portainer-stack.yml) in Portainer's Web editor. No paid relative-path feature is required. The stack has no `build:` context and defaults to `pull_policy: missing` for registry images. Set `ENERGY_PULL_POLICY=never` for a local build: that image must already exist on the **Pi's Docker endpoint**, not just on your Windows PC or the Portainer server.
+The local-build fallback below builds the AMD64 image on the Docker host, then uses [the Portainer stack](../deploy/portainer-stack.yml) in Portainer's Web editor. No paid relative-path feature is required. The stack has no `build:` context and defaults to `pull_policy: missing` for registry images. Set `ENERGY_PULL_POLICY=never` for a local build: that image must already exist on the **deployment endpoint**, not just on your Windows PC or the Portainer server.
 
-Build from **`main`**, which contains the application, polling controls, short chart ranges, persistent login sessions and this installation configuration. Tag the image with the actual source commit so the installed version is identifiable. This is the initial native-Pi acceptance deployment, not a claim that Pi performance has already been measured.
+Build from **`main`** and tag the image with the actual source commit so the installed version is identifiable.
 
 ### Values to choose
 
-The Pi's reserved LAN address is **`192.168.1.2`** and its chosen application hostname is **`home.energy`**. Both are used throughout this guide. Replace the SSH username and review the storage path and available host port before running commands.
+The example host's reserved LAN address is **`192.168.1.2`** and its application hostname is **`home.energy`**. Both are used throughout this guide. Replace the SSH username and review the storage path and available host port before running commands.
 
 | Setting | Value / example | Purpose |
 |---|---|---|
-| Pi SSH user | `YOUR_PI_SSH_USER` | Your existing SSH account; not necessarily `pi` |
-| `PI_LAN_IP` | `192.168.1.2` | Confirmed reserved IPv4 address |
-| `ENERGY_HOSTNAME` | `home.energy` | Chosen hostname; configure local DNS to point to the Pi |
+| Host SSH user | `YOUR_SSH_USER` | Your existing SSH account |
+| `PI_LAN_IP` | `192.168.1.2` | Host LAN IPv4 address; the existing variable name is unchanged |
+| `ENERGY_HOSTNAME` | `home.energy` | Chosen hostname; configure local DNS to point to the host |
 | `HTTPS_PORT` | `8443` | Published app port; change if already occupied |
-| `ENERGY_ROOT` | `/opt/home-energy` | Local storage on the Pi, preferably SSD-backed |
-| `ENERGY_IMAGE` | `home-energy-monitor:pi-<commit>` | Use the exact tag printed by the build below |
+| `ENERGY_ROOT` | `/opt/home-energy` | Local storage on the host, preferably SSD-backed |
+| `ENERGY_IMAGE` | `home-energy-monitor:amd64-<commit>` | Use the exact tag printed by the build below |
 | `ENERGY_PULL_POLICY` | `never` for local builds; `missing` for GHCR | Controls whether Docker may download the selected image |
 | Portainer stack name | `home-energy` | Used by the operational examples |
 
 With the chosen hostname, the address is **`https://home.energy:8443`**. You can also use **`https://192.168.1.2:8443`** when the certificate includes that IP address. Portainer's own HTTPS certificate does not automatically cover this separate application.
 
-## 1. Check the Pi
+## 1. Check the Docker host
 
-The following shell commands run **over SSH on the Pi**, not in Windows PowerShell or inside the Portainer container:
+The following shell commands run **over SSH on the Docker host**, not in Windows PowerShell or inside the Portainer container:
 
 ```sh
 uname -m
 getconf LONG_BIT
 docker version
-docker buildx version
 docker info --format '{{.Architecture}} {{.DockerRootDir}}'
 free -h
 df -h /opt
 timedatectl status
 ```
 
-Require `aarch64`/`arm64`, a 64-bit userspace, a working Docker engine and synchronized time. A 32-bit Raspberry Pi OS installation needs upgrading to a 64-bit OS first. Use a supported Portainer release with Compose support on its Standalone endpoint.
+Require `x86_64`, a 64-bit userspace, a working Docker engine and synchronized time. Use a supported Portainer release with Compose support on its Standalone endpoint.
 
-The runtime limit is 140 MiB, but **image building, Docker, Portainer and the OS need additional RAM and disk**. Allow several GB of build space. If the Pi has little free RAM, use the alternative image-transfer route below rather than assuming the build fits the runtime limit.
-
-Install Git and the Buildx plugin if missing, using your existing Docker installation's package source. For Docker's official Debian/Raspberry Pi OS repository, the plugin package is `docker-buildx-plugin`; do not mix Docker CE and distro Docker packages blindly. A Compose CLI on the Pi is optional for this Portainer workflow.
+The runtime limit is 140 MiB, but **image building, Docker, Portainer and the OS need additional RAM and disk**. Allow several GB of build space for a local build; use the published image if the host has little free RAM or disk.
 
 Keep the DHCP reservation for `192.168.1.2` and configure a local DNS A record mapping `home.energy` to `192.168.1.2`. Verify resolution from each browser device with `nslookup home.energy`. The `.energy` suffix is a public TLD, not a reserved private namespace: if you do not control this domain, you need a reliable local DNS override and must not rely on public resolution. A browser configured to bypass your LAN DNS may need its DNS settings adjusted.
 
 Without local DNS, use `https://192.168.1.2:8443`; keep `home.energy` in the certificate for the container health probe.
 
-### Sharing the Pi with other containers
+### Sharing the host with other containers
 
 Sharing `192.168.1.2` is normal. Each service needs a different published **host IP/port** combination; containers can all use the same internal port because they have separate network namespaces.
 
-Check existing host ports on the Pi:
+Check existing ports on the host:
 
 ```sh
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
@@ -76,20 +73,22 @@ Keep `HTTPS_PORT=8443` if that host port is free. If it is occupied, choose anot
 
 DNS maps the hostname to the IP, not to a port. Use `home.energy` specifically for this app and keep other services on their existing hostnames/IP URLs. Browser cookies and HSTS are hostname-scoped, not isolated by port, so sharing the exact hostname with unrelated services can have side effects, particularly for plain-HTTP services.
 
-Allow RAM for all existing containers, Docker, Portainer and the OS in addition to this app's 140 MiB limit. No additional Pi IP or Docker host-network mode is required.
+Allow RAM for all existing containers, Docker, Portainer and the OS in addition to this app's 140 MiB limit. No additional host IP or Docker host-network mode is required.
 
 Do not forward the application port on your router. Bind only to the Pi's LAN address and use Docker-aware firewall rules or network ACLs if needed; do not assume a host UFW rule alone filters Docker-published ports.
 
-## 2. Build the image on the Pi
+## 2. Build the image locally
 
 Run as a user allowed to use Docker, or prefix Docker commands with `sudo`. Docker access is effectively root-equivalent.
+
+For this fallback, install Git and the Buildx plugin using your existing Docker installation's package source. For Docker's official Debian repository, the plugin package is `docker-buildx-plugin`; do not mix Docker CE and distro Docker packages. Verify the plugin with `docker buildx version`.
 
 ```sh
 git clone --branch main --single-branch https://github.com/mrcarlfarmer/Home-Energy-Consumption.git "$HOME/home-energy-source"
 cd "$HOME/home-energy-source"
 APP_REV=$(git rev-parse --short=12 HEAD)
-ENERGY_IMAGE="home-energy-monitor:pi-${APP_REV}"
-docker buildx build --platform linux/arm64 --load \
+ENERGY_IMAGE="home-energy-monitor:amd64-${APP_REV}"
+docker buildx build --platform linux/amd64 --load \
   --build-arg APP_BUILD_VERSION="$(git rev-list --count HEAD)-${APP_REV}" \
   --tag "$ENERGY_IMAGE" .
 docker image inspect "$ENERGY_IMAGE" \
@@ -97,29 +96,13 @@ docker image inspect "$ENERGY_IMAGE" \
 printf 'ENERGY_IMAGE=%s\n' "$ENERGY_IMAGE"
 ```
 
-The inspection must report `linux/arm64`. Record the image ID and printed `ENERGY_IMAGE` value; use that exact value in Portainer. In any new Pi SSH session, set `ENERGY_IMAGE` to this tag again before running commands that reference it. The build requires outbound access to GitHub, Docker Hub, PyPI and npm; the running dashboard bundles its frontend and only needs the Kraken API, DNS and correct host time.
+The inspection must report `linux/amd64`. Record the image ID and printed `ENERGY_IMAGE` value; use that exact value in Portainer. In any new SSH session, set `ENERGY_IMAGE` to this tag again before running commands that reference it. The build requires outbound access to GitHub, Docker Hub, PyPI and npm; the running dashboard bundles its frontend and only needs the Kraken API, DNS and correct host time.
 
 Use `deploy/portainer-stack.yml` from this checkout, not the development `docker-compose.yml`. If the source directory already exists, inspect any local changes before updating it; use `git pull --ff-only origin main` from a clean `main` checkout rather than overwriting a previous installation.
 
-### Alternative: build elsewhere and transfer an ARM64 image
-
-Use a known ARM64-capable builder, native or emulated. The Windows `home-energy-monitor:local` development image is AMD64 and must not be substituted. An ARM64 image built before the session/chart updates is also not the intended version.
-
-After building the desired `main` commit with `--platform linux/arm64 --load` and a commit-specific tag, set `$EnergyImage` to that exact tag:
-
-```powershell
-# On the build PC; replace the destination SSH user and address.
-$EnergyImage = "home-energy-monitor:pi-REPLACE_WITH_BUILD_COMMIT"
-docker image inspect $EnergyImage --format '{{.Os}}/{{.Architecture}}'
-docker save --output .\home-energy-arm64.tar $EnergyImage
-scp .\home-energy-arm64.tar YOUR_PI_SSH_USER@192.168.1.2:home-energy-arm64.tar
-```
-
-On the Pi, run `docker load --input "$HOME/home-energy-arm64.tar"` and repeat the image inspection. Remove the transfer archive after a successful import if disk space is limited. This exports an application image, not your database or secrets.
-
 ## 3. Prepare storage and a trusted certificate
 
-On the Pi, replace `/opt/home-energy` throughout if you chose another root:
+On the host, replace `/opt/home-energy` throughout if you chose another root:
 
 ```sh
 sudo install -d -m 755 /opt/home-energy
@@ -128,29 +111,29 @@ sudo install -d -m 700 -o 10001 -g 10001 \
 install -d -m 700 "$HOME/energy-install"
 ```
 
-Do not use NFS/SMB for SQLite WAL. If using an SSD mount, ensure it is mounted before Docker starts. All bind paths in the stack refer to the **Pi**, even if Portainer itself runs elsewhere. Missing paths deliberately fail rather than creating empty, root-owned directories.
+Do not use NFS/SMB for SQLite WAL. If using an SSD mount, ensure it is mounted before Docker starts. All bind paths in the stack refer to the **Docker host**, even if Portainer itself runs elsewhere. Missing paths deliberately fail rather than creating empty, root-owned directories.
 
 Obtain a leaf certificate and key from your trusted local CA. The certificate must include both `home.energy` and `192.168.1.2` in its SANs. Do not reuse the Windows test certificate: it only covers localhost.
 
 For a personal LAN, an explicit, manually maintained option is mkcert on your administration PC. It is a development/local-trust tool, not a public-production certificate service. Prefer your existing managed CA if available. Installing its CA changes that PC's trust store, so do this deliberately:
 
 1. Install mkcert using its [official installation instructions](https://github.com/FiloSottile/mkcert#installation) or official release binary; reopen your terminal if needed.
-2. From the existing Windows project folder, generate new Pi-specific files in a private, Git-ignored directory:
+2. From the existing Windows project folder, generate new host-specific files in a private, Git-ignored directory:
 
 ```powershell
-$PiHost = "192.168.1.2"
-$PiUser = "YOUR_PI_SSH_USER"
-$SshTarget = "${PiUser}@${PiHost}"
-New-Item -ItemType Directory -Force .\secrets\pi | Out-Null
+$DeployHost = "192.168.1.2"
+$DeployUser = "YOUR_SSH_USER"
+$SshTarget = "${DeployUser}@${DeployHost}"
+New-Item -ItemType Directory -Force .\secrets\deployment | Out-Null
 mkcert -install
-mkcert -cert-file .\secrets\pi\energy.pem -key-file .\secrets\pi\energy-key.pem home.energy $PiHost
+mkcert -cert-file .\secrets\deployment\energy.pem -key-file .\secrets\deployment\energy-key.pem home.energy $DeployHost
 ssh $SshTarget 'install -d -m 700 "$HOME/energy-install"'
-scp .\secrets\pi\energy.pem .\secrets\pi\energy-key.pem "${SshTarget}:energy-install/"
+scp .\secrets\deployment\energy.pem .\secrets\deployment\energy-key.pem "${SshTarget}:energy-install/"
 ```
 
-Verify the Pi's SSH host key; do not disable SSH host verification. Install **only the public `rootCA.pem`** from `mkcert -CAROOT` on other browser devices that need access, following their browser/OS trust instructions. **Never copy `rootCA-key.pem` to the Pi, Portainer, this repository or other clients.** Protect the CA private key on the administration PC.
+Verify the Docker host's SSH key; do not disable SSH host verification. Install **only the public `rootCA.pem`** from `mkcert -CAROOT` on other browser devices that need access, following their browser/OS trust instructions. **Never copy `rootCA-key.pem` to the host, Portainer, this repository or other clients.** Protect the CA private key on the administration PC.
 
-On the Pi:
+On the host:
 
 ```sh
 sudo install -m 644 "$HOME/energy-install/energy.pem" /opt/home-energy/secrets/energy.pem
@@ -163,7 +146,7 @@ Keep a certificate-renewal reminder. Replace the leaf certificate/key before exp
 
 ## 4. Create the bootstrap password file
 
-On the Pi, choose a long unique password of at least 12 characters. It is not a Portainer or Octopus password.
+On the host, choose a long unique password of at least 12 characters. It is not a Portainer or Octopus password.
 
 ```sh
 IFS= read -r -s -p "Dashboard password (12+ characters): " PASSWORD
@@ -179,17 +162,17 @@ The image runs as UID/GID `10001:10001`; file ownership matters. Do not make sec
 
 ## 5. Choose a fresh installation or migrate the current data
 
-**Fresh installation:** leave `/opt/home-energy/data` empty. The app initializes it on first start; enter your Octopus details in its UI afterward. Do not run the PC collector and Pi collector simultaneously for the same meter.
+**Fresh installation:** leave `/opt/home-energy/data` empty. The app initializes it on first start; enter your Octopus details in its UI afterward. Do not run two collectors simultaneously for the same meter.
 
-**Recommended for the existing trial: migrate its settings and history.** SQLite is portable between AMD64 and ARM64. Use its backup API, not a copy of the active `.sqlite3` file without WAL.
+**Recommended for an existing installation: migrate its settings and history.** SQLite backups are portable between architectures. Use the backup API, not a copy of the active `.sqlite3` file without WAL.
 
-From the existing project folder in **Windows PowerShell**, after the Pi image/certificates are ready:
+For a migration from a Windows Compose installation, run from the existing project folder in **Windows PowerShell** after the target image and certificates are ready:
 
 ```powershell
-$PiHost = "192.168.1.2"
-$PiUser = "YOUR_PI_SSH_USER"
-$SshTarget = "${PiUser}@${PiHost}"
-$BackupName = "pi-transfer-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".sqlite3"
+$DeployHost = "192.168.1.2"
+$DeployUser = "YOUR_SSH_USER"
+$SshTarget = "${DeployUser}@${DeployHost}"
+$BackupName = "energy-transfer-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".sqlite3"
 docker compose stop energy
 if ($LASTEXITCODE -ne 0) { throw "Could not stop the PC collector" }
 docker compose run --rm --no-deps energy energy-admin backup --output "/data/backups/$BackupName"
@@ -200,9 +183,9 @@ scp ".\secrets\$BackupName" "${SshTarget}:energy-install/energy.sqlite3"
 if ($LASTEXITCODE -ne 0) { throw "Backup transfer failed" }
 ```
 
-Leave the PC collector stopped after a successful cutover. If the transfer/setup fails before the Pi is activated, you can resume the PC with `docker compose start energy`; stop it again before starting the Pi. Do not use `docker compose down -v`: retain the original volume as a recovery copy. The backup contains your Octopus API key, configuration, password hash, session metadata and history; keep it private.
+Leave the PC collector stopped after a successful cutover. If the transfer/setup fails before the target is activated, you can resume the PC with `docker compose start energy`; stop it again before starting the target. Do not use `docker compose down -v`: retain the original volume as a recovery copy. The backup contains your Octopus API key, configuration, password hash, session metadata and history; keep it private.
 
-On the Pi, **before deploying the stack**, install into the new empty data directory:
+On the host, **before deploying the stack**, install into the new empty data directory:
 
 ```sh
 if [ -n "$(sudo find /opt/home-energy/data -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit)" ]; then
@@ -215,7 +198,7 @@ fi
 
 If the target was not empty, do not continue with the commands below until you have resolved that conflict. This also guards against stale WAL/SHM files. Never replace a database under a running container.
 
-Revoke sessions copied in the backup and set the Pi dashboard password to the one chosen in step 4:
+Revoke sessions copied in the backup and set the target dashboard password to the one chosen in step 4:
 
 ```sh
 docker run --rm -it --network none --user 10001:10001 \
@@ -224,17 +207,17 @@ docker run --rm -it --network none --user 10001:10001 \
   --entrypoint energy-admin "${ENERGY_IMAGE:?Set ENERGY_IMAGE to your built image tag}" password-reset
 ```
 
-This retains the Octopus key, selected meter, polling configuration and readings. Minimize the cutover gap: recovery is limited to recent data, not arbitrary historical backfill. Clean up the specifically named staging copies of the private key/database after the Pi is accepted and a protected backup is retained.
+This retains the Octopus key, selected meter, polling configuration and readings. Minimize the cutover gap: recovery is limited to recent data, not arbitrary historical backfill. Clean up the specifically named staging copies of the private key/database after the new deployment is accepted and a protected backup is retained.
 
 ## 6. Deploy through Portainer
 
-1. Select the Pi's **Docker Standalone environment**. Confirm the versioned image appears under its **Images** view.
+1. Select the host's **Docker Standalone environment**. If using a local build, confirm the versioned image appears under its **Images** view.
 2. Open **Stacks > Add stack**, name it **`home-energy`**, and choose **Web editor**.
 3. Paste the complete contents of [deploy/portainer-stack.yml](../deploy/portainer-stack.yml).
-4. Add the following variables in Portainer's **Environment variables** section, or save this block as a local `.env` file and use **Load variables from .env file**. Keep the reserved Pi address below, replace the image tag with your actual build tag, and review the other example values:
+4. Add the following variables in Portainer's **Environment variables** section, or save this block as a local `.env` file and use **Load variables from .env file**. Set the reserved host address, replace the image tag with your actual build tag, and review the other example values:
 
 ```dotenv
-ENERGY_IMAGE=home-energy-monitor:pi-REPLACE_WITH_BUILD_COMMIT
+ENERGY_IMAGE=home-energy-monitor:amd64-REPLACE_WITH_BUILD_COMMIT
 ENERGY_PULL_POLICY=never
 ENERGY_ROOT=/opt/home-energy
 PI_LAN_IP=192.168.1.2
@@ -261,10 +244,10 @@ Confirm all of the following before retiring the PC instance:
 - Container health becomes healthy and live demand has a recent native reading timestamp.
 - Account/meter settings and any imported history are present; no credential values appear in logs.
 - The short chart ranges work, and coverage/15-minute averages fill in as sufficient supported data arrives.
-- A normal container restart preserves the new Pi browser session and resumes collection. Sessions still expire 12 hours after sign-in; changing hostnames requires signing in on the new hostname.
+- A normal container restart preserves the browser session and resumes collection. Sessions still expire 12 hours after sign-in; changing hostnames requires signing in on the new hostname.
 - Memory and swap limits are actually applied, and the host reports no OOM/restart loop.
 
-On the Pi, inspect the deployed container:
+On the host, inspect the deployed container:
 
 ```sh
 CONTAINER=$(docker ps --filter label=com.docker.compose.project=home-energy \
@@ -275,11 +258,11 @@ docker inspect "$CONTAINER" \
 docker stats --no-stream "$CONTAINER"
 ```
 
-Expected limits are **146800640** bytes for both Memory and MemorySwap, user **10001:10001**, and ReadOnly **true**. `docker stats` is a quick check, not a substitute for full cgroup-accounted measurements. The Pi/OS, Docker and Portainer consume additional memory. The native-Pi workload in [validation](validation.md) remains the longer-term acceptance test.
+Expected limits are **146800640** bytes for both Memory and MemorySwap, user **10001:10001**, and ReadOnly **true**. `docker stats` is a quick check, not a substitute for full cgroup-accounted measurements. The host OS, Docker and Portainer consume additional memory. The workload in [validation](validation.md) remains the longer-term acceptance test.
 
 ## 8. Backups, upgrades and recovery
 
-Keep timestamped backups on separate protected storage, not only alongside the live database. For a quiesced backup, stop the app in Portainer, then run on the Pi:
+Keep timestamped backups on separate protected storage, not only alongside the live database. For a quiesced backup, stop the app in Portainer, then run on the Docker host:
 
 ```sh
 # Use separate capacity-limited backup storage and a finite backup rotation.
@@ -298,7 +281,7 @@ The earlier PC transfer example applies to the original trial deployment. For a
 deployment already using bounded storage, create/export the transfer backup on an
 external backup mount as above; do not assume a second database fits under `/data`.
 
-For an upgrade, select a new verified GHCR digest (or build a new local ARM64 tag), take a backup and change `ENERGY_IMAGE` in Portainer. Use `ENERGY_PULL_POLICY=missing` for GHCR or `never` for local images, then update/recreate the same stack. Preserve the data/secret mounts. Keep the prior image and its compatible backup until the upgrade is accepted; older images refuse newer database schemas, so rollback can require restoring the matching backup rather than simply choosing the old image.
+For an upgrade, select a new verified GHCR digest (or build a new local AMD64 tag), take a backup and change `ENERGY_IMAGE` in Portainer. Use `ENERGY_PULL_POLICY=missing` for GHCR or `never` for local images, then update/recreate the same stack using the current YAML. Preserve the data/secret mounts. Keep the prior image and its compatible backup until the upgrade is accepted; older images refuse newer database schemas, so rollback can require restoring the matching backup rather than simply choosing the old image.
 
 Do not delete the bind-mounted data directory when removing/recreating a stack. See [operations](operations.md) for recovery and storage details.
 
@@ -306,9 +289,9 @@ Do not delete the bind-mounted data directory when removing/recreating a stack. 
 
 | Symptom | Check |
 |---|---|
-| Image not found / pull access denied | Build or load the exact tag on the Pi endpoint; do not enable image re-pulling |
-| `exec format error` | Image and host must both be ARM64; do not load the Windows AMD64 image |
-| Bind source missing | Paths/files must exist on the Pi, not the Portainer server; check `ENERGY_ROOT` |
+| Image not found / pull access denied | For local builds, load the exact tag on the Docker endpoint and set `ENERGY_PULL_POLICY=never`; for GHCR, check package access |
+| `exec format error` | Use a `linux/amd64` image on an x86-64 Docker endpoint |
+| Bind source missing | Paths/files must exist on the Docker host, not the Portainer server; check `ENERGY_ROOT` |
 | Permission denied / SQLite cannot open | Data directory and private files must be accessible to UID 10001 |
 | Unhealthy TLS probe | First configured hostname must be in the certificate SANs; check time, expiry and certificate/key pairing |
 | Browser TLS warning | Trust the correct public CA certificate and use a SAN-covered hostname/IP |

@@ -2,23 +2,23 @@
 
 Use [deploy/portainer-http-stack.yml](../deploy/portainer-http-stack.yml) for **HTTP without certificates, with username/password protection for the entire dashboard and API**. The default username is `admin`; a private password file is required. CSRF and trusted Origin/Host checks remain enabled, and saved API keys are redacted.
 
-**Tradeoff:** login prevents unauthenticated access, but HTTP leaves usernames, passwords, session cookies, telemetry and API-key entry unencrypted. Intercepted traffic can be observed or modified. Use this only on a trusted LAN with no public exposure; HTTPS remains the secure transport alternative. The Pi's Kraken connection still uses verified HTTPS.
+**Tradeoff:** login prevents unauthenticated access, but HTTP leaves usernames, passwords, session cookies, telemetry and API-key entry unencrypted. Intercepted traffic can be observed or modified. Use this only on a trusted LAN with no public exposure; HTTPS remains the secure transport alternative. The app's Kraken connection still uses verified HTTPS.
 
 Both Portainer stacks now require authentication. The HTTP stack explicitly sets `APP_TRANSPORT=http` and `APP_AUTH_REQUIRED=true`. These are deployment settings, not dashboard switches.
 
 ## 1. Select a published image
 
-This assumes 64-bit Raspberry Pi OS/Debian and Portainer managing a Docker Standalone endpoint. **You no longer need to build on the Pi.** GitHub Actions publishes verified ARM64/AMD64 images to GHCR automatically.
+This assumes an x86-64 Linux host with Portainer managing a Docker Standalone endpoint. GitHub Actions publishes verified `linux/amd64` images to GHCR automatically.
 
 Follow [registry access and image selection](registry-deployment.md) to add GHCR to Portainer if the image is private. Copy the exact image digest from a successful `Verify` run's Summary for `ENERGY_IMAGE`. Check the package's actual visibility in GitHub rather than assuming it follows repository visibility; a classic read-only package PAT belongs in Portainer's registry credentials, not the stack.
 
-For a local-build fallback, use the [native Pi build instructions](portainer-installation.md#2-build-the-image-on-the-pi) or [ARM64 image transfer](portainer-installation.md#alternative-build-elsewhere-and-transfer-an-arm64-image), then set `ENERGY_PULL_POLICY=never`. Use a current image that supports username/password login.
+For a local-build fallback, use the [local AMD64 build instructions](portainer-installation.md#2-build-the-image-locally), then set `ENERGY_PULL_POLICY=never`. Use a current image that supports username/password login.
 
 ## 2. Prepare storage
 
 First follow [bounded storage preparation and migration](storage-management.md).
 The current stack refuses ordinary data directories on a larger host filesystem.
-For a **fresh** installation at the example path, run on the Pi over SSH:
+For a **fresh** installation at the example path, run on the host over SSH:
 
 ```sh
 sudo sh deploy/prepare-storage.sh /opt/home-energy
@@ -30,9 +30,9 @@ database backup and secrets as described in that guide; adjust `ENERGY_ROOT`.
 Retain existing data rather than overwriting it. The container uses UID/GID
 `10001:10001`; do not solve permission issues by making the private database world-readable.
 
-Use local storage, preferably an SSD, not NFS/SMB for SQLite WAL. Ensure any storage mount is available before Docker starts. These paths must exist on the Pi's Docker endpoint, not just on the Portainer server.
+Use local storage, preferably an SSD, not NFS/SMB for SQLite WAL. Ensure any storage mount is available before Docker starts. These paths must exist on the Docker host, not just on the Portainer server.
 
-No certificates are needed, but create a private password file before updating the stack. On the Pi in Bash:
+No certificates are needed, but create a private password file before updating the stack. On the host in Bash:
 
 ```sh
 IFS= read -r -s -p "Dashboard password (12+ characters): " PASSWORD
@@ -55,7 +55,7 @@ For a fresh installation leave the data directory empty. For migration follow [t
 
 Configure your LAN DNS to resolve **`home.energy` to `192.168.1.2`**. Verify that from the browser device with `nslookup home.energy`. The `.energy` suffix is public, so this name needs the correct local resolution rather than an assumption about public DNS. You can also use the IP directly.
 
-Other containers can keep their existing ports on the same IP. Check for an available port on the Pi:
+Other containers can keep their existing ports on the same IP. Check for an available port on the host:
 
 ```sh
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
@@ -77,7 +77,7 @@ Use `home.energy` specifically for this app. Cookies are host-scoped, not isolat
 
 ## 4. Create or update the Portainer stack
 
-1. Select the Pi's Docker Standalone environment.
+1. Select the host's Docker Standalone environment.
 2. Choose **Stacks > Add stack**, name it `home-energy`, and select **Git repository**. Use repository URL `https://github.com/mrcarlfarmer/Home-Energy-Consumption.git`, reference `refs/heads/main`, Compose path `deploy/portainer-http-stack.yml`, and leave GitOps updates disabled. Newer Portainer versions may ask you to create/select a Git source first.
 3. Follow the [Git-backed stack setup and existing-stack migration guidance](registry-deployment.md#deploy-the-stack-from-the-git-repository). If this stack already exists, back up its database and migrate it rather than starting a second collector. Web editor remains an alternative: paste [the HTTP YAML](../deploy/portainer-http-stack.yml), not the HTTPS stack.
 4. Set these variables, replacing the digest placeholder with the reference from the successful publication:
@@ -93,15 +93,15 @@ HTTP_PORT=8080
 ```
 
 5. Allow the image to be pulled from GHCR; `missing` downloads a new digest if absent. For a private package configure the Portainer registry first. Local-build users must instead set `ENERGY_PULL_POLICY=never`.
-6. Deploy/update the stack and confirm the container becomes healthy.
+6. Deploy/update the stack and confirm the container becomes healthy. For an existing Web editor stack, replace its YAML so it no longer requests the old platform.
 
-For simpler manual upgrades, use `ENERGY_IMAGE=ghcr.io/mrcarlfarmer/home-energy-consumption:latest` and `ENERGY_PULL_POLICY=always`, then choose **Re-pull image and redeploy** when updating. The verified current-main build updates `latest` automatically, but the running Pi does not update until redeployed. See [latest and rollback guidance](registry-deployment.md#use-latest-for-simpler-manual-updates).
+For simpler manual upgrades, use `ENERGY_IMAGE=ghcr.io/mrcarlfarmer/home-energy-consumption:latest` and `ENERGY_PULL_POLICY=always`, then choose **Re-pull image and redeploy** when updating. The verified current-main build updates `latest` automatically, but the running container does not update until redeployed. See [latest and rollback guidance](registry-deployment.md#use-latest-for-simpler-manual-updates).
 
-For Git-managed stacks use **Pull and redeploy** after the publication workflow completes, enabling image re-pulling. The repository stores the stack definition; your variables stay in Portainer and your database stays on the Pi.
+For Git-managed stacks use **Pull and redeploy** after the publication workflow completes, enabling image re-pulling. The repository stores the stack definition; your variables stay in Portainer and your database stays on the Docker host.
 
 Host mounts are the private data directory and read-only administrator password file. There are no certificate mounts. Do not put the Octopus key or password into the stack variables.
 
-The stack retains the 140 MiB memory limit, no extra swap allowance, non-root user, read-only root filesystem, bounded logs and dropped capabilities. Keep capacity for the Pi OS, Docker, Portainer and other containers. Bind to the reserved LAN IP and use Docker-aware firewall/network restrictions; do not expose the published HTTP port on the internet.
+The stack retains the 140 MiB memory limit, no extra swap allowance, non-root user, read-only root filesystem, bounded logs and dropped capabilities. Keep capacity for the host OS, Docker, Portainer and other containers. Bind to the reserved LAN IP and use Docker-aware firewall/network restrictions; do not expose the published HTTP port on the internet.
 
 ## 5. Open the dashboard
 

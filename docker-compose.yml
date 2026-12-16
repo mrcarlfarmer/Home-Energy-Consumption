@@ -6,7 +6,7 @@ services:
         APP_BUILD_VERSION: "${APP_BUILD_VERSION:-}"
     image: home-energy-monitor:local
     ports:
-      - "${LAN_BIND_ADDRESS:?Set the Pi LAN address}:8443:8443"
+      - "${LAN_BIND_ADDRESS:?Set the host LAN address}:8443:8443"
     environment:
       APP_DATABASE_PATH: /data/energy.sqlite3
       APP_REQUIRE_BOUNDED_FILESYSTEM: "true"

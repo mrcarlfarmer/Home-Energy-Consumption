@@ -1,11 +1,11 @@
 services:
   energy:
     container_name: home-energy
-    image: "${ENERGY_IMAGE:?Set a published GHCR image reference or local ARM64 tag}"
-    platform: linux/arm64
+    image: "${ENERGY_IMAGE:?Set a published GHCR image reference or local AMD64 tag}"
+    platform: linux/amd64
     pull_policy: "${ENERGY_PULL_POLICY:-missing}"
     ports:
-      - "${PI_LAN_IP:?Set the Pi LAN IPv4 address}:${HTTPS_PORT:-8443}:8443"
+      - "${PI_LAN_IP:?Set the host LAN IPv4 address}:${HTTPS_PORT:-8443}:8443"
     environment:
       APP_AUTH_REQUIRED: "true"
       APP_ADMIN_USERNAME: "${ENERGY_ADMIN_USERNAME:-admin}"
@@ -20,28 +20,28 @@ services:
       APP_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
       APP_TLS_CERT_FILE: /run/secrets/tls_certificate
       APP_TLS_KEY_FILE: /run/secrets/tls_private_key
-      APP_ALLOWED_HOSTS: "${ENERGY_HOSTNAME:?Set a hostname covered by the certificate},${PI_LAN_IP:?Set the Pi LAN IPv4 address}"
-      APP_ALLOWED_ORIGINS: "https://${ENERGY_HOSTNAME:?Set the hostname}:${HTTPS_PORT:-8443},https://${PI_LAN_IP:?Set the Pi LAN IPv4 address}:${HTTPS_PORT:-8443}"
+      APP_ALLOWED_HOSTS: "${ENERGY_HOSTNAME:?Set a hostname covered by the certificate},${PI_LAN_IP:?Set the host LAN IPv4 address}"
+      APP_ALLOWED_ORIGINS: "https://${ENERGY_HOSTNAME:?Set the hostname}:${HTTPS_PORT:-8443},https://${PI_LAN_IP:?Set the host LAN IPv4 address}:${HTTPS_PORT:-8443}"
     volumes:
       - type: bind
-        source: "${ENERGY_ROOT:?Set the absolute storage directory on the Pi}/data"
+        source: "${ENERGY_ROOT:?Set the absolute storage directory on the host}/data"
         target: /data
         bind:
           create_host_path: false
       - type: bind
-        source: "${ENERGY_ROOT:?Set the absolute storage directory on the Pi}/secrets/admin-password"
+        source: "${ENERGY_ROOT:?Set the absolute storage directory on the host}/secrets/admin-password"
         target: /run/secrets/admin_password
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: "${ENERGY_ROOT:?Set the absolute storage directory on the Pi}/secrets/energy.pem"
+        source: "${ENERGY_ROOT:?Set the absolute storage directory on the host}/secrets/energy.pem"
         target: /run/secrets/tls_certificate
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: "${ENERGY_ROOT:?Set the absolute storage directory on the Pi}/secrets/energy-key.pem"
+        source: "${ENERGY_ROOT:?Set the absolute storage directory on the host}/secrets/energy-key.pem"
         target: /run/secrets/tls_private_key
         read_only: true
         bind:
