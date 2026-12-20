@@ -3,6 +3,7 @@ import json
 import time
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -103,6 +104,55 @@ async def test_graphql_throttle_and_cooldown() -> None:
                 await client.execute("query{}", {})
             assert exc.value.retryable and exc.value.delay > 0
         assert count == 1
+    finally:
+        await client.close()
+
+
+@pytest.mark.parametrize("graphql", [False, True])
+async def test_throttle_slows_shared_telemetry_and_gradually_recovers(
+    monkeypatch: pytest.MonkeyPatch, graphql: bool
+) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr("app.kraken.time", SimpleNamespace(monotonic=lambda: clock[0]))
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            if graphql:
+                return httpx.Response(
+                    200,
+                    headers={"Retry-After": "900"},
+                    json={"errors": [{"extensions": {"errorCode": "KT-GB-4042"}}]},
+                )
+            return httpx.Response(429, headers={"Retry-After": "900"})
+        return httpx.Response(200, json={"data": {"smartMeterTelemetry": []}})
+
+    client = Kraken(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    client.token = AsyncMock(return_value="token")  # type: ignore[method-assign]
+    try:
+        with pytest.raises(KrakenError) as first:
+            await client.telemetry("key", "device", "start", "end", 300)
+        assert first.value.delay == 900
+        assert client.effective_interval(300) == 600
+        with pytest.raises(KrakenError):
+            await client.telemetry("key", "device", "start", "end", 300)
+        assert calls == 1
+        clock[0] += 900
+        with pytest.raises(KrakenError):
+            await client.telemetry("key", "device", "start", "end", 300)
+        assert client.effective_interval(300) == 1200
+        clock[0] += 1200
+        for _ in range(12):
+            await client.telemetry("key", "device", "start", "end", 300)
+            clock[0] = client.next_telemetry
+        assert client.effective_interval(300) == 600
+        for _ in range(12):
+            await client.telemetry("key", "device", "start", "end", 300)
+            clock[0] = client.next_telemetry
+        assert client.effective_interval(300) == 300
+        assert calls == 26
     finally:
         await client.close()
 

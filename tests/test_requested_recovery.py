@@ -21,7 +21,7 @@ from pydantic import SecretStr
 from test_analytics import readings
 
 
-@pytest.mark.parametrize(("old_interval", "new_interval"), [(45, 120), (90, 90)])
+@pytest.mark.parametrize(("old_interval", "new_interval"), [(45, 300), (90, 90)])
 async def test_upgrade_resumes_service_failure_and_preserves_other_settings(
     store: Store, old_interval: int, new_interval: int
 ) -> None:
@@ -44,6 +44,16 @@ async def test_upgrade_resumes_service_failure_and_preserves_other_settings(
     state = await store.recovery(DEVICE)
     assert state["status"] == "pending" and state["cursor_us"] == start
     assert state["error_code"] is None
+    assert (await store.config())["poll_interval_seconds"] == new_interval
+
+
+@pytest.mark.parametrize(("old_interval", "new_interval"), [(120, 300), (90, 90), (600, 600)])
+async def test_polling_cadence_upgrade(store: Store, old_interval: int, new_interval: int) -> None:
+    async with store.write() as conn:
+        await conn.execute("UPDATE app_config SET poll_interval_seconds=?", (old_interval,))
+        await conn.execute("PRAGMA user_version=16")
+    await store.close()
+    await store.open()
     assert (await store.config())["poll_interval_seconds"] == new_interval
 
 
@@ -158,7 +168,7 @@ async def test_long_recovery_processing_allows_live_collection(
     poller = Poller(store, client, Hub())
     live = AsyncMock()
     poller.collect = live  # type: ignore[method-assign]
-    clock = iter((0.0, 121.0, 121.0))
+    clock = iter((0.0, 301.0, 301.0))
     monkeypatch.setattr("app.poller.monotonic", lambda: next(clock))
     try:
         await poller.recover(await store.config())

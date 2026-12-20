@@ -134,11 +134,14 @@ async def test_ten_minutes_award_whole_half_hour_and_price_exact_excess(store: S
     assert summary["pricing"]["energy_when_above_gbp"] == pytest.approx(0.32)
     assert summary["pricing"]["excess_energy_gbp"] == pytest.approx(0.08)
     assert summary["thresholds"][0]["seconds_above"] == 1800
+    assert summary["peak_thresholds"][0]["seconds_above"] == 1800
+    assert summary["peak_pricing"]["excess_energy_gbp"] == pytest.approx(0.08)
     # A zoom before the charging event must still receive the same half-hour rate.
     zoom = await analytics.summary(START, START + MINUTE, "UTC")
     assert zoom["pricing"]["excess_energy_gbp"] == pytest.approx(2 / 60 * 0.08)
     adjusted = await analytics.summary(START, START + HALF_HOUR, "UTC", exclude_ev=True)
     assert adjusted["observed_seconds"] == 26 * 60
+    assert adjusted["peak_thresholds"][0]["seconds_above"] == 26 * 60
     assert adjusted["pricing"]["excess_energy_gbp"] == pytest.approx((2 * 18 + 1 * 8) / 60 * 0.08)
     assert adjusted["pricing"]["pricing_revision"] == summary["pricing"]["pricing_revision"]
     daily = await analytics.daily_peaks(START + HALF_HOUR, "UTC")

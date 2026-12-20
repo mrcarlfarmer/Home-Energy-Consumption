@@ -3,7 +3,7 @@
 ## Collection and troubleshooting
 
 Live polls request at least three minutes, extending back from the latest stored
-reading with overlap, up to one hour. The default interval is 120 seconds.
+reading with overlap, up to six hours. The default interval is 300 seconds.
 Persistent, rate-governed backfill requests at most six hours at a time and
 processes results in fifteen-minute windows. Automatic recovery uses the configured
 lookback (one day by default); explicit recovery can request older retained history.
@@ -38,7 +38,7 @@ off to 30 minutes on repeated failures, or longer if requested by the server.
 Historical failures retain the cursor, reduce the request size and defer another
 recovery attempt for at least ten minutes, while live collection continues.
 Check the Home Mini and network if failures persist.
-The limit is shared with other apps; 120-second polling alone uses about 30
+The limit is shared with other apps; 300-second polling alone uses about 12
 telemetry requests per hour and does not guarantee unused account quota.
 
 Kraken's GraphQL `KT-CT-1143` (invalid Authorization credential) is treated as a

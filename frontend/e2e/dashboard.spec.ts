@@ -113,9 +113,9 @@ test("login, real SSE, charts, configuration and logout", async ({ page }) => {
   await expect(page.locator("#thresholds tr").first()).toContainText("6 kW");
   await expect(page.locator("#chart canvas").first()).toBeVisible();
   await expect(page.locator("#peak")).toHaveText("4 kW");
-  await expect(page.locator("#above-6kw-time")).toHaveText("0 s");
-  await expect(page.locator("#above-6kw-energy")).toHaveText("0 kWh");
-  await expect(page.locator("#above-6kw-excess")).toHaveText("0 kWh");
+  await expect(page.locator("#above-6kw-time")).toHaveText("Unavailable");
+  await expect(page.locator("#above-6kw-energy")).toHaveText("Unavailable");
+  await expect(page.locator("#above-6kw-excess")).toHaveText("Unavailable");
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(version).toBeVisible();
   await expect(page.locator("#key-status")).toContainText("API key saved");
@@ -163,7 +163,7 @@ test("6 kW tile uses summary totals and updates with the selected window", async
     const response = await route.fetch();
     const summary = await response.json();
     summary.observed_seconds = 100000;
-    const threshold = summary.thresholds.find((value: { threshold_w: number }) => value.threshold_w === 6000);
+    const threshold = summary.peak_thresholds.find((value: { threshold_w: number }) => value.threshold_w === 6000);
     threshold.seconds_above = seconds;
     threshold.energy_when_above_kwh = energy;
     threshold.excess_energy_kwh = excess;

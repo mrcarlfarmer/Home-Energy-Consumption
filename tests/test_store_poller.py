@@ -142,7 +142,7 @@ async def test_network_outage_enters_backoff_without_busy_retry(store: Store) ->
 
 async def test_live_window_covers_delayed_polls(store: Store) -> None:
     at = now_us()
-    latest = Reading.from_kraken({"readAt": iso(at - 600_000_000), "demand": 4000}, at)
+    latest = Reading.from_kraken({"readAt": iso(at - 7200_000_000), "demand": 4000}, at)
     await store.ingest(DEVICE, [latest], 2)
     client = Kraken()
     client.verify = AsyncMock()  # type: ignore[method-assign]
@@ -175,6 +175,29 @@ async def test_live_service_error_backs_off_and_recovers(store: Store) -> None:
             _, snapshot = await queue.get()
             assert snapshot["health"]["polling_state"] == "running"
             assert poller.collect.await_count == 2
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        await client.close()
+
+
+async def test_upstream_throttle_sets_effective_retry_schedule(store: Store) -> None:
+    client = Kraken()
+    poller = Poller(store, client, Hub())
+
+    async def throttled(config: dict[str, object]) -> None:
+        raise KrakenError("rate_limited", retryable=True, delay=client.throttle(0))
+
+    poller.collect = AsyncMock(side_effect=throttled)  # type: ignore[method-assign]
+    queue = poller.hub.subscribe()
+    queue.get_nowait()
+    task = asyncio.create_task(poller.run())
+    try:
+        async with asyncio.timeout(3):
+            _, snapshot = await queue.get()
+        assert snapshot["health"]["polling_state"] == "backoff"
+        assert timestamp_us(snapshot["health"]["next_attempt_at"]) >= now_us() + 299_000_000
     finally:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):

@@ -108,7 +108,9 @@ class Poller:
             age = (now_us() - latest["read_at_us"]) / 1_000_000
             self.health["telemetry_state"] = (
                 "fresh"
-                if demand is not None and age <= max(120, 3 * config["poll_interval_seconds"])
+                if demand is not None
+                and age
+                <= max(120, 3 * self.client.effective_interval(config["poll_interval_seconds"]))
                 else "stale"
             )
             self.health["last_read_at"] = latest["read_at"]
@@ -156,7 +158,7 @@ class Poller:
         latest = await self.store.latest(device)
         await self.store.plan_recovery(device, at, latest["read_at_us"] if latest else None)
         start = (
-            max(at - 3600_000_000, min(at - 180_000_000, latest["read_at_us"] - 180_000_000))
+            max(at - RECOVERY_SPAN_US, min(at - 180_000_000, latest["read_at_us"] - 180_000_000))
             if latest
             else at - 180_000_000
         )
@@ -273,7 +275,7 @@ class Poller:
                 raise KrakenError("invalid_telemetry_records") from exc
         readings.sort(key=lambda reading: reading.read_at_us)
         timestamps = [reading.read_at_us for reading in readings]
-        next_live = monotonic() + config["poll_interval_seconds"]
+        next_live = monotonic() + self.client.effective_interval(config["poll_interval_seconds"])
         while start < request_end:
             end = min(start + 900_000_000, request_end)
             left = bisect_left(timestamps, start - 20_000_000)
@@ -306,7 +308,9 @@ class Poller:
                 state = await self.store.recovery(device)
                 if state is None or state["status"] != "pending" or state["cursor_us"] != start:
                     return
-                next_live = monotonic() + config["poll_interval_seconds"]
+                next_live = monotonic() + self.client.effective_interval(
+                    config["poll_interval_seconds"]
+                )
         if state["status"] != "pending":
             self.recovery_max_span = RECOVERY_SPAN_US
         self.health.update(
@@ -322,7 +326,7 @@ class Poller:
         while True:
             self.changed.clear()
             config = await self.store.config()
-            delay: float = config["poll_interval_seconds"]
+            delay: float = self.client.effective_interval(config["poll_interval_seconds"])
             if config["polling_enabled"]:
                 try:
                     self.health["polling_state"] = "running"
@@ -342,6 +346,7 @@ class Poller:
                         ):
                             state = await self.store.recovery(config["active_device_id"])
                             self.recovery_due = state is not None and state["status"] == "pending"
+                    delay = self.client.effective_interval(config["poll_interval_seconds"])
                 except asyncio.CancelledError:
                     if not self.changed.is_set():
                         raise
@@ -365,7 +370,7 @@ class Poller:
                         self.live_since_recovery = 0
                         if exc.code != "rate_limited":
                             delay = max(
-                                config["poll_interval_seconds"],
+                                self.client.effective_interval(config["poll_interval_seconds"]),
                                 exc.delay if exc.code != "graphql_KT-GB-4039" else 0,
                             )
                     if historical and not exc.retryable and not exc.auth:

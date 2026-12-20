@@ -165,6 +165,14 @@ class Threshold(BaseModel):
     excess_energy_kwh: float | None
 
 
+class PeakThreshold(BaseModel):
+    threshold_w: int
+    seconds_above: float | None
+    time_above_pct: float | None
+    energy_when_above_kwh: float | None
+    excess_energy_kwh: float | None
+
+
 class PricingEstimate(BaseModel):
     enabled: bool
     available: bool
@@ -179,6 +187,7 @@ class PricingEstimate(BaseModel):
 
 class DailyPeakMetrics(DailyMetrics):
     pricing: PricingEstimate
+    peak_pricing: PricingEstimate
 
 
 class TariffPrice(TimeRange):
@@ -215,10 +224,12 @@ class Summary(Metrics, TimeRange):
     data_version: int
     timezone: str
     thresholds: list[Threshold]
+    peak_thresholds: list[PeakThreshold]
     daily_peaks: list[DailyMetrics]
     method: Method
     warnings: list[str]
     pricing: PricingEstimate
+    peak_pricing: PricingEstimate
 
 
 class DailyPeaks(TimeRange):
