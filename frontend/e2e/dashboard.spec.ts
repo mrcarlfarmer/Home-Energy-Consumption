@@ -58,6 +58,39 @@ test("live demand readings share emphasis and stack on narrow screens", async ({
   }
 });
 
+test("live net demand ignores readings within the 40 W deadband", async ({ page }) => {
+  const readings = [40, -40, 41, -41];
+  let readingIndex = 0;
+  await page.route("**/api/telemetry/live", route => {
+    const snapshot = {
+      device_id: "AA-BB-CC-DD-EE-FF-00-11",
+      data_version: 1,
+      reading: { read_at: new Date().toISOString(), demand_w: readings[readingIndex], import_demand_w: null },
+      health: {
+        polling_state: "disabled", telemetry_state: "fresh", storage_state: "ok", error_code: null,
+        last_success_at: null, next_attempt_at: null, last_attempt_at: null, last_stored_at: null,
+        recovery_incomplete: false, low_disk: false, database_bytes: null, disk_free_bytes: null,
+        storage_budget_bytes: 0, storage_paused: false, maintenance_error: null, last_maintenance_at: null,
+        recovery_state: "idle", recovery_active: false, recovery_pending: false,
+        recovery_cursor_at: null, recovery_target_at: null, recovery_gap_count: 0,
+        recovery_last_progress_at: null, recovery_error: null,
+      },
+    };
+    return route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`,
+    });
+  });
+
+  await page.goto("http://127.0.0.1:8766/");
+  for (const [index, expected] of ["0", "0", "41", "-41"].entries()) {
+    readingIndex = index;
+    if (index > 0) await page.reload();
+    await expect(page.locator("#demand")).toHaveText(expected);
+  }
+});
+
 test("login, real SSE, charts, configuration and logout", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
