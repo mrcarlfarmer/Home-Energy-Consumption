@@ -50,6 +50,8 @@ let overviewScroll = 0;
 let overviewInterrupted = false;
 let overviewLoaded = false;
 
+const NET_DEMAND_DEADBAND_W = 40;
+
 type Theme = "light" | "dark";
 const THEME_STORAGE_KEY = "home-energy-theme";
 function currentTheme(): Theme {
@@ -820,7 +822,10 @@ function connect(): void {
     try {
       const snapshot: Snapshot = JSON.parse(event.data);
       dailyPage?.update(snapshot);
-      const demand = snapshot.reading?.demand_w ?? null;
+      const measuredDemand = snapshot.reading?.demand_w ?? null;
+      const demand = measuredDemand !== null && Math.abs(measuredDemand) <= NET_DEMAND_DEADBAND_W
+        ? 0
+        : measuredDemand;
       text("demand", demand === null ? "--" : number(Math.abs(demand) >= 1000 ? demand / 1000 : demand));
       text("demand-unit", demand !== null && Math.abs(demand) >= 1000 ? "kW" : "W");
       const measured = snapshot.reading ? new Date(snapshot.reading.read_at).toLocaleString() : "No reading yet";
