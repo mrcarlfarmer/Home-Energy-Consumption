@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test.use({ baseURL: "http://127.0.0.1:8767" });
+test.use({ baseURL: "http://127.0.0.1:8770" });
 
 test("Home Assistant settings and real EV-excluded analytics remain separate from grid import", async ({ page }) => {
   const errors: string[] = [];

@@ -14,6 +14,7 @@ test("bonus rates, charging evidence and costs stay visible in both EV bases", a
       excess_energy_gbp: 0.08, price_coverage_pct: 100, pricing_revision: revision,
       warning: "Estimated bonus household slots assume Prioritise Savings.",
     };
+    summary.peak_pricing = { ...summary.peak_pricing, ...summary.pricing };
     await route.fulfill({ response, json: summary });
   });
   await page.route("**/api/analytics/daily-peaks?**", async route => {
@@ -24,6 +25,7 @@ test("bonus rates, charging evidence and costs stay visible in both EV bases", a
         ...day.pricing, enabled: true, available: true, excess_energy_gbp: 0.08,
         pricing_revision: revision,
       };
+      day.peak_pricing = { ...day.peak_pricing, ...day.pricing };
     }
     await route.fulfill({ response, json: peaks });
   });
@@ -98,6 +100,7 @@ test("automatic refresh retries mismatched evidence without mixing costs and sha
       ...summary.pricing, enabled: true, available: true, excess_energy_gbp: 0.08,
       pricing_revision: "stable",
     };
+    summary.peak_pricing = { ...summary.peak_pricing, ...summary.pricing };
     await route.fulfill({ response, json: summary });
   });
   await page.route("**/api/tariff?**", async route => {

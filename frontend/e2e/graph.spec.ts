@@ -371,7 +371,7 @@ test("daily table shows only excess costs and distinguishes zero from unavailabl
       { enabled: true, available: true, energy_when_above_gbp: -1.23, excess_energy_gbp: -0.45, price_coverage_pct: 100, warning: "Household rates including VAT." },
     ];
     daily.daily_peaks.forEach((day, index) => {
-      day.pricing = { ...day.pricing, ...pricing[index] };
+      day.peak_pricing = { ...day.peak_pricing, ...pricing[index] };
     });
     await route.fulfill({ response, json: daily });
   });

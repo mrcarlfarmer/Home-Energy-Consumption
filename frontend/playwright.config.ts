@@ -29,5 +29,15 @@ export default defineConfig({
     url: "http://127.0.0.1:8769/healthz",
     timeout: 30000,
     reuseExistingServer: false,
+  }, {
+    command: `${python} "${resolve("..", "tests", "serve.py")}" --no-login --with-ev --with-schedule --port 8770`,
+    url: "http://127.0.0.1:8770/healthz",
+    timeout: 30000,
+    reuseExistingServer: false,
+  }, {
+    command: `${python} "${resolve("..", "tests", "serve.py")}" --no-login --with-ev --with-tariff --with-schedule --port 8771`,
+    url: "http://127.0.0.1:8771/healthz",
+    timeout: 30000,
+    reuseExistingServer: false,
   }],
 });

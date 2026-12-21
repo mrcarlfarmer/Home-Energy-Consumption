@@ -5,6 +5,7 @@ import asyncio
 import json
 import tempfile
 import time
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -13,14 +14,14 @@ from app.db.store import Store
 from app.home_assistant import HomeAssistant
 from app.kraken import Kraken
 from app.main import create_app
-from app.models import ConfigUpdate, EVInterval, Reading, iso, now_us, timestamp_us
+from app.models import ConfigUpdate, EVInterval, Reading, TariffRate, iso, now_us, timestamp_us
 from app.settings import Settings
 from pydantic import SecretStr
 
 DEVICE = "AA-BB-CC-DD-EE-FF-00-11"
 
 
-async def seed(path: Path, with_ev: bool = False) -> int:
+async def seed(path: Path, with_ev: bool = False, with_schedule: bool = False) -> int:
     store = Store(path)
     await store.open()
     try:
@@ -68,6 +69,28 @@ async def seed(path: Path, with_ev: bool = False) -> int:
                         )
                     ],
                 )
+        if with_schedule:
+            config = await store.config()
+            half_hour = 1800_000_000
+            start = (at - 40 * 86400_000_000) // half_hour * half_hour
+            end = (at + 2 * 86400_000_000) // half_hour * half_hour
+            night = (at // half_hour + 8) % 48
+            await store.save_tariff_rates(
+                config,
+                start,
+                end,
+                [
+                    TariffRate(
+                        t,
+                        t + half_hour,
+                        Decimal(30),
+                        "E-1R-FIXTURE-26-01-01-A",
+                        "ECO7_NIGHT" if (t // half_hour - night) % 48 < 14 else "ECO7_DAY",
+                    )
+                    for t in range(start, end, half_hour)
+                ],
+                {"agreements": [], "warnings": []},
+            )
         return at
     finally:
         await store.close()
@@ -79,6 +102,7 @@ if __name__ == "__main__":
     parser.add_argument("--no-login", action="store_true")
     parser.add_argument("--with-ev", action="store_true")
     parser.add_argument("--with-tariff", action="store_true")
+    parser.add_argument("--with-schedule", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="energy-browser-test-") as temporary:
         directory = Path(temporary)
@@ -87,7 +111,7 @@ if __name__ == "__main__":
             password = directory / "password"
             password.write_text("fixture-only-password")
         database = directory / "energy.sqlite3"
-        at = asyncio.run(seed(database, args.with_ev))
+        at = asyncio.run(seed(database, args.with_ev, args.with_schedule and not args.with_tariff))
 
         def home_upstream(request: httpx.Request) -> httpx.Response:
             start = (
@@ -134,6 +158,34 @@ if __name__ == "__main__":
                     },
                 )
             if "TariffAgreements" in query:
+                night = (at // 1800_000_000 + 8) % 48
+
+                def clock(half_hours: int) -> str:
+                    return f"{half_hours // 2:02d}:{(half_hours % 2) * 30:02d}:00"
+
+                slots = [
+                    {
+                        "timeslot": band,
+                        "activeFrom": clock(start),
+                        "activeTo": clock(end),
+                        **dict.fromkeys(
+                            (
+                                "weekdays",
+                                "weekends",
+                                "saturdays",
+                                "sundays",
+                                "workdays",
+                                "holidays",
+                            ),
+                            False,
+                        ),
+                        "season": {"startDay": 1, "startMonth": 1, "endDay": 1, "endMonth": 1},
+                    }
+                    for band, start, end in (
+                        ("ECO7_DAY", (night + 14) % 48, night),
+                        ("ECO7_NIGHT", night, (night + 14) % 48),
+                    )
+                ]
                 return httpx.Response(
                     200,
                     json={
@@ -156,7 +208,12 @@ if __name__ == "__main__":
                                                         "displayName": "Fixture Octopus tariff",
                                                         "isExport": False,
                                                     },
-                                                    "timeOfUseScheme": None,
+                                                    "timeOfUseScheme": {
+                                                        "timezone": "UTC",
+                                                        "timeslots": slots,
+                                                    }
+                                                    if args.with_schedule
+                                                    else None,
                                                 }
                                             ],
                                         },
