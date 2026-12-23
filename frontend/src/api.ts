@@ -113,12 +113,17 @@ export interface Summary extends Metrics {
     threshold_w: number; seconds_above: number; time_above_pct: number | null;
     energy_when_above_kwh: number | null; excess_energy_kwh: number | null;
   }[];
+  peak_thresholds: {
+    threshold_w: number; seconds_above: number | null; time_above_pct: number | null;
+    energy_when_above_kwh: number | null; excess_energy_kwh: number | null;
+  }[];
   daily_peaks: (Metrics & { date: string })[];
   pricing: PricingEstimate;
+  peak_pricing: PricingEstimate;
 }
 export interface DailyPeaks {
   timezone: string; from: string; to: string; warnings: string[];
-  daily_peaks: (Metrics & { date: string; pricing: PricingEstimate })[];
+  daily_peaks: (Metrics & { date: string; pricing: PricingEstimate; peak_pricing: PricingEstimate })[];
 }
 export interface History {
   from: string; to: string;

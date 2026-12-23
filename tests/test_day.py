@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,7 @@ from app.api_models import DayAnalysis
 from app.db.store import Store
 from app.kraken import Kraken
 from app.main import create_app
-from app.models import ConfigUpdate, EVInterval, iso, timestamp_us
+from app.models import ConfigUpdate, EVInterval, TariffRate, iso, timestamp_us
 from app.settings import Settings
 from app.storage import DAY_US
 from app.tariffs import TariffPricing
@@ -76,7 +77,7 @@ async def test_real_day_uses_full_calendar_evidence_and_selected_basis(
             EVInterval(START + 400 * SECOND, START + 600 * SECOND, 0),
         ],
     )
-    await cache(store, config, START, START + 1800 * SECOND)
+    await cache(store, config, START, START + DAY_US)
     result = await daily_analysis(
         analytics, pricing, "2026-11-07", "Europe/London", DEVICE, True, at=AT
     )
@@ -169,6 +170,7 @@ async def test_exceedance_episodes_do_not_bridge_missing_meter_evidence(
     store: Store, services: tuple[Analytics, TariffPricing]
 ) -> None:
     analytics, pricing = services
+    await cache(store, await store.config(), START, START + DAY_US)
     await store.ingest(
         DEVICE, readings(START, 60, 8000) + readings(START + 120 * SECOND, 60, 8000), 2
     )
@@ -179,6 +181,35 @@ async def test_exceedance_episodes_do_not_bridge_missing_meter_evidence(
     assert gaps[0]["from"] == iso(START + 60 * SECOND)
     assert gaps[0]["to"] == iso(START + 120 * SECOND)
     assert result["grid"]["thresholds"][0]["seconds_above"] == 120
+
+
+async def test_day_exceedance_events_exclude_scheduled_off_peak(
+    store: Store, services: tuple[Analytics, TariffPricing]
+) -> None:
+    analytics, pricing = services
+    config = await store.config()
+    await store.ingest(DEVICE, readings(START, 600, 8000), config["revision"])
+    boundary = START + 300 * SECOND
+    await store.save_tariff_rates(
+        config,
+        START,
+        START + DAY_US,
+        [
+            TariffRate(START, boundary, Decimal(10), "fixture", "ECO7_NIGHT"),
+            TariffRate(boundary, START + DAY_US, Decimal(30), "fixture", "ECO7_DAY"),
+        ],
+        {"agreements": [], "warnings": []},
+    )
+    result = await daily_analysis(analytics, pricing, "2026-11-07", "UTC", DEVICE, False, at=AT)
+    assert result["grid"]["peak_thresholds"][0]["seconds_above"] == 300
+    assert [row for row in result["events"] if row["kind"] == "exceedance"] == [
+        {
+            "kind": "exceedance",
+            "from": iso(boundary),
+            "to": iso(START + 600 * SECOND),
+            "peak_w": 8000,
+        }
+    ]
 
 
 async def test_archived_day_keeps_grid_metrics_and_disables_ev(
@@ -261,6 +292,7 @@ async def test_day_event_log_is_bounded_and_reports_truncation(
     store: Store, services: tuple[Analytics, TariffPricing]
 ) -> None:
     analytics, pricing = services
+    await cache(store, await store.config(), START, START + DAY_US)
     await store.ingest(
         DEVICE,
         [

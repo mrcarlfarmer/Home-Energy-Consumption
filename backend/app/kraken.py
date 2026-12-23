@@ -30,6 +30,9 @@ AUTH_CODES = {"KT-CT-1111", "KT-CT-1112", "KT-CT-1124", "KT-CT-1130", "KT-CT-114
 RATE_CODES = {"KT-CT-1199", "KT-GB-4042"}
 MAX_TELEMETRY_ROWS = 20_000
 MAX_TELEMETRY_BYTES = 4 * 1024 * 1024
+THROTTLE_MIN_INTERVAL = 300
+THROTTLE_MAX_INTERVAL = 3600
+THROTTLE_RECOVERY_SUCCESSES = 12
 
 
 class KrakenError(Exception):
@@ -80,10 +83,27 @@ class Kraken:
         self.owner = ""
         self.next_telemetry = 0.0
         self.cooldown = 0.0
+        self.rate_interval = 0
+        self.telemetry_interval = 0
+        self.telemetry_successes = 0
         self.verified: tuple[str, str, str] | None = None
 
     async def close(self) -> None:
         await self.http.aclose()
+
+    def effective_interval(self, configured: int) -> int:
+        return max(configured, self.rate_interval)
+
+    def throttle(self, delay: float) -> float:
+        self.rate_interval = min(
+            THROTTLE_MAX_INTERVAL,
+            max(THROTTLE_MIN_INTERVAL, self.rate_interval * 2, self.telemetry_interval * 2),
+        )
+        self.telemetry_successes = 0
+        delay = max(delay, self.rate_interval)
+        self.cooldown = max(self.cooldown, time.monotonic() + delay)
+        self.next_telemetry = max(self.next_telemetry, self.cooldown)
+        return delay
 
     async def execute(
         self,
@@ -106,10 +126,13 @@ class Kraken:
             ):
                 status = response.status_code
                 delay = retry_after(response.headers.get("Retry-After"))
-                if status == 429 or status >= 500:
+                if status == 429:
+                    delay = self.throttle(delay)
+                    raise KrakenError("rate_limited", retryable=True, delay=delay)
+                if status >= 500:
                     self.cooldown = time.monotonic() + max(delay, 5)
                     raise KrakenError(
-                        "rate_limited" if status == 429 else "upstream_unavailable",
+                        "upstream_unavailable",
                         retryable=True,
                         delay=max(delay, 5),
                     )
@@ -142,8 +165,8 @@ class Kraken:
             if not isinstance(code, str):
                 code = None
             if code in RATE_CODES:
-                self.cooldown = time.monotonic() + max(45, delay)
-                raise KrakenError("rate_limited", retryable=True, delay=max(45, delay))
+                delay = self.throttle(delay)
+                raise KrakenError("rate_limited", retryable=True, delay=delay)
             if code in AUTH_CODES:
                 raise KrakenError("token_rejected", auth=True)
             if code == "KT-GB-4039":
@@ -260,7 +283,8 @@ class Kraken:
             wait = max(self.next_telemetry, self.cooldown) - time.monotonic()
             if wait > 0:
                 raise KrakenError("rate_limited", retryable=True, delay=wait)
-            self.next_telemetry = time.monotonic() + max(30, interval)
+            self.telemetry_interval = self.effective_interval(max(30, interval))
+            self.next_telemetry = time.monotonic() + self.telemetry_interval
             data = await self.authenticated(
                 key,
                 TELEMETRY,
@@ -273,9 +297,17 @@ class Kraken:
             )
             rows = data.get("smartMeterTelemetry")
             if rows is None:
-                return []
+                rows = []
             if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
                 raise KrakenError("invalid_telemetry_shape")
             if len(rows) > MAX_TELEMETRY_ROWS:
                 raise KrakenError("upstream_response_too_large")
+            if self.rate_interval:
+                self.telemetry_successes += 1
+                if self.telemetry_successes >= THROTTLE_RECOVERY_SUCCESSES:
+                    self.rate_interval = (
+                        self.rate_interval // 2 if self.rate_interval > THROTTLE_MIN_INTERVAL else 0
+                    )
+                    self.telemetry_successes = 0
+                    self.next_telemetry = time.monotonic() + self.effective_interval(interval)
             return rows
