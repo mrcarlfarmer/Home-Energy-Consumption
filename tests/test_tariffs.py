@@ -371,6 +371,56 @@ async def test_both_costs_split_rate_boundaries_without_extrapolation(store: Sto
     assert partial["price_coverage_pct"] == pytest.approx(100 / 3)
 
 
+async def test_peak_threshold_excludes_scheduled_off_peak_and_handles_missing_schedule(
+    store: Store,
+) -> None:
+    config = await seed(store)
+    end = START + 60_000_000
+    boundary = START + 30_000_000
+    rates = [
+        TariffRate(START, boundary, Decimal(10), CODE, "ECO7_NIGHT"),
+        TariffRate(boundary, end, Decimal(30), CODE, "ECO7_DAY"),
+    ]
+    await store.save_tariff_rates(config, START, end, rates, cache_details(START, end))
+    analytics = Analytics(store)
+    result = await analytics.summary(START, end, "Europe/London")
+    threshold = result["peak_thresholds"][0]
+    assert threshold["seconds_above"] == 30
+    assert threshold["time_above_pct"] == 100
+    assert threshold["energy_when_above_kwh"] == pytest.approx(8 / 120)
+    assert threshold["excess_energy_kwh"] == pytest.approx(2 / 120)
+    assert result["peak_pricing"]["excess_energy_gbp"] == pytest.approx(0.005)
+    assert result["thresholds"][0]["seconds_above"] == 60
+    night = await analytics.summary(START, boundary, "Europe/London")
+    assert night["peak_thresholds"][0]["seconds_above"] == 0
+    assert night["peak_pricing"]["excess_energy_gbp"] == 0
+
+    await store.save_tariff_rates(config, START, end, rates[:1], cache_details(START, end))
+    missing = await analytics.summary(START, end, "Europe/London")
+    assert missing["peak_thresholds"][0]["seconds_above"] is None
+    assert missing["peak_pricing"]["excess_energy_gbp"] is None
+    assert any("Peak-hour threshold unavailable" in warning for warning in missing["warnings"])
+
+
+async def test_peak_threshold_does_not_infer_zero_without_peak_observations(store: Store) -> None:
+    config = await seed(store, seconds=30)
+    boundary, end = START + 30_000_000, START + 60_000_000
+    await store.save_tariff_rates(
+        config,
+        START,
+        end,
+        [
+            TariffRate(START, boundary, Decimal(10), CODE, "ECO7_NIGHT"),
+            TariffRate(boundary, end, Decimal(30), CODE, "ECO7_DAY"),
+        ],
+        cache_details(START, end),
+    )
+    result = await Analytics(store).summary(START, end, "UTC")
+    assert result["observed_seconds"] == 30
+    assert result["peak_thresholds"][0]["seconds_above"] is None
+    assert result["peak_pricing"]["excess_energy_gbp"] is None
+
+
 async def test_daily_costs_split_local_midnight_and_clip_the_partial_day(store: Store) -> None:
     start = timestamp_us("2026-10-24T22:59:30Z")
     midnight = start + 30_000_000

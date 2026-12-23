@@ -38,6 +38,10 @@ uses published outgoing rates and is an estimate, not a confirmed payment;
 unpriced exported slots make the total value unavailable. Results are not
 stored locally and are independent of sampled inverter export power.
 
+The configured polling interval defaults to 300 seconds. Upstream throttling can
+temporarily increase the effective interval shared by live and recovery requests;
+the saved setting is not changed. The health response reports the next attempt.
+
 Optional EV settings are `home_assistant_url` (HTTP(S), no URL credentials/query/
 fragment), `home_assistant_entity` (`sensor.*`, power in W or kW),
 `home_assistant_token`, and `home_assistant_enabled`. Enabled EV collection
@@ -309,12 +313,12 @@ state estimation, transition gaps and unreported Home Assistant outages.
 }
 ```
 
-This example represents two fully observed minutes at 8 kW. Null estimates mean insufficient observed duration; a supported zero remains zero. `thresholds` and the configuration's `thresholds_w` remain arrays, each containing only the 6 kW entry.
+This example represents two fully observed minutes at 8 kW. Null estimates mean insufficient observed duration; a supported zero remains zero. `thresholds` and the configuration's `thresholds_w` remain arrays, each containing only the 6 kW entry. For compatibility, `thresholds` and `pricing` describe **all hours**. The dashboard instead uses `peak_thresholds` and `peak_pricing`, which count only the published `ECO7_DAY` periods. Their values are unavailable when the selected range lacks a complete supported cached day/night schedule or sufficiently detailed retained history. `peak_thresholds.seconds_above` is nullable. Its percentage denominator is observed scheduled peak time, not all observed time.
 
 `GET /api/analytics/daily-peaks` accepts `to`, `timezone`, optional `device_id`
 and `exclude_ev`, using the same authentication and analytical query lane.
 It returns `device_id`, actual `from`/`to`, `timezone`, five `daily_peaks` rows
-with the existing daily-metrics shape plus a per-row `pricing` estimate, and
+with the existing daily-metrics shape plus per-row all-hours `pricing` and scheduled-peak `peak_pricing` estimates, and
 `warnings`. These are the five calendar
 dates ending at the exclusive `to`; a midnight end includes the preceding day,
 not an empty next day. The latest date can be partial. Archived grid resolution
@@ -336,6 +340,11 @@ matches `/api/tariff` for the same snapshot. The browser retries mismatched
 cost/history/indicator revisions. Standing charges and account-specific discounts
 are excluded; supplier-specific EV billing adjustments are not independently
 verified. Exceeding 6 kW is not itself a penalty.
+
+Peak-hour classification uses the published household schedule, not estimated
+EV bonus slots. Peak costs still use applicable effective rates, including
+eligible estimated EV bonuses. The rate cache is limited to its fetched range;
+flat-rate and unsupported schedules do not imply peak hours.
 
 ### Calendar-day detail
 

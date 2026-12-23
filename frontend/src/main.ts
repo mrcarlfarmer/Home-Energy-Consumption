@@ -325,7 +325,7 @@ function fillPolling(): void {
     ? `Polling enabled. Scheduled interval: ${config.poll_interval_seconds} seconds.`
     : "Polling disabled. No new readings are being collected.");
   text("polling-help", ready
-    ? "Interval: 30-3,600 seconds; default: 45. Saving an interval does not start polling."
+    ? "Interval: 30-3,600 seconds; default: 300. Saving an interval does not start polling."
     : "Save your API key, account number and selected meter in Settings before starting polling.");
   element<HTMLInputElement>("enabled").checked = config.polling_enabled;
   element<HTMLInputElement>("interval").value = String(config.poll_interval_seconds);
@@ -500,12 +500,17 @@ async function loadBatterySavings(fill = false): Promise<void> {
     for (const id of ["battery-savings-total", "battery-savings-roi", "battery-savings-remaining",
       "battery-savings-countdown", "battery-savings-date"]) text(id, "Unavailable");
   };
+  const savingsStatus = (message: string): void => {
+    text("battery-savings-status", message);
+    element("battery-savings-status").hidden = !message;
+  };
   try {
     const data = await api<BatterySavings>("/api/battery/savings");
     if (current !== generation || request !== batterySavingsRequestId) return;
     if (!data.configured) {
       clearResults();
-      text("battery-savings-results", "Set up battery savings in Settings.");
+      savingsStatus("Set up battery savings in Settings.");
+      text("battery-savings-results", "");
       text("battery-savings-settings-status", "Not configured.");
       return;
     }
@@ -520,7 +525,8 @@ async function loadBatterySavings(fill = false): Promise<void> {
     text("battery-savings-settings-status", `Tracking starts ${new Date(data.from).toLocaleString()}. Opening savings must be from before this time.`);
     if ("warning" in data) {
       clearResults();
-      text("battery-savings-results", data.warning);
+      savingsStatus(data.warning);
+      text("battery-savings-results", "");
       return;
     }
     text("battery-savings-total", money(data.total_savings_gbp));
@@ -531,6 +537,7 @@ async function loadBatterySavings(fill = false): Promise<void> {
       : `${number(Math.ceil(data.payback_days), 0)} days`);
     text("battery-savings-date", data.breakeven_at ? new Date(data.breakeven_at).toLocaleDateString()
       : data.payback_days === 0 ? "Not recorded" : "Unavailable");
+    savingsStatus(data.available ? "" : "No intervals with tariff, EV and export evidence are available yet. Check FoxESS, tariff pricing and EV history.");
     text("battery-savings-results", data.available
       ? [
         `Since ${new Date(data.from).toLocaleString()}: peak household import avoided ${money(data.avoided_cost_gbp)}, less allocated charging ${money(data.charge_cost_gbp)}.`,
@@ -538,11 +545,12 @@ async function loadBatterySavings(fill = false): Promise<void> {
         data.attribution_incomplete ? "Some energy or periods could not be attributed; savings are incomplete." : "Missing periods are not included.",
         data.forecast_note,
       ].filter(Boolean).join(" ")
-      : "No intervals with tariff, EV and export evidence are available yet. Check FoxESS, tariff pricing and EV history.");
+      : "");
   } catch (error) {
     if (current !== generation || request !== batterySavingsRequestId) return;
     clearResults();
-    text("battery-savings-results", `Savings unavailable: ${error instanceof Error ? error.message : "Request failed"}.`);
+    savingsStatus(`Savings unavailable: ${error instanceof Error ? error.message : "Request failed"}.`);
+    text("battery-savings-results", "");
     text("battery-savings-settings-status", "Savings settings could not be loaded.");
   }
 }
@@ -714,7 +722,7 @@ async function refresh(automatic = false, attempt = 0): Promise<void> {
     text("peak-label", excludeEV ? "Derived non-EV peak" : "Sampled peak");
     text("peak-hint", excludeEV ? "Supported readings outside charging transitions" : "Highest observed reading");
     text("coverage-hint", excludeEV ? "Joint meter / Ohme, minus transition gaps" : "Within the selected window");
-    text("above-6kw-hint", excludeEV ? "Observed within the selected window, excluding EV" : "Observed within the selected window");
+    text("above-6kw-hint", excludeEV ? "Scheduled peak hours, excluding EV" : "Scheduled peak hours only");
     text("inverter-window", excludeEV ? "EXCLUDING EV / SELECTED WINDOW" : "SELECTED WINDOW");
     text("days-label", excludeEV ? "Daily derived non-EV peaks" : "Daily sampled peaks");
     text("analysis-basis-note", excludeEV
@@ -769,21 +777,21 @@ async function refresh(automatic = false, attempt = 0): Promise<void> {
       recoveryRange = { from: start.toISOString(), to: end.toISOString(), device_id: selected };
     }
     fillRecovery();
-    const above6kw = summary.thresholds.find(value => value.threshold_w === 6000);
+    const above6kw = summary.peak_thresholds.find(value => value.threshold_w === 6000);
     if (!above6kw) throw new Error("Analysis is missing the 6 kW threshold.");
     text("coverage", `${number(summary.coverage_pct)}%`);
     text("energy", `${number(summary.import_energy_kwh)} kWh`);
     text("peak", summary.sampled_peak_w === null ? "Unavailable" : `${number(summary.sampled_peak_w / 1000)} kW`);
-    text("above-6kw-time", summary.observed_seconds > 0 ? duration(above6kw.seconds_above) : "Unavailable");
+    text("above-6kw-time", above6kw.seconds_above !== null ? duration(above6kw.seconds_above) : "Unavailable");
     text("above-6kw-energy", above6kw.energy_when_above_kwh === null ? "Unavailable" : `${number(above6kw.energy_when_above_kwh, 3)} kWh`);
     text("above-6kw-excess", above6kw.excess_energy_kwh === null ? "Unavailable" : `${number(above6kw.excess_energy_kwh, 3)} kWh`);
-    const loadCost = summary.pricing.enabled ? money(summary.pricing.energy_when_above_gbp) : "Pricing disabled";
-    const excessCost = summary.pricing.enabled ? money(summary.pricing.excess_energy_gbp) : "Pricing disabled";
+    const loadCost = summary.peak_pricing.enabled ? money(summary.peak_pricing.energy_when_above_gbp) : "Pricing disabled";
+    const excessCost = summary.peak_pricing.enabled ? money(summary.peak_pricing.excess_energy_gbp) : "Pricing disabled";
     text("above-6kw-load-cost", loadCost);
     text("above-6kw-excess-cost", excessCost);
     text("pricing-note", [
-      summary.pricing.warning,
-      summary.pricing.price_coverage_pct !== null ? `Applicable prices cover ${number(summary.pricing.price_coverage_pct)}% of observed time above 6 kW.` : "",
+      summary.peak_pricing.warning,
+      summary.peak_pricing.price_coverage_pct !== null ? `Applicable prices cover ${number(summary.peak_pricing.price_coverage_pct)}% of observed peak time above 6 kW.` : "",
       "Costs cover observed energy only, not missing telemetry. Exceeding 6 kW does not itself incur an extra Octopus charge.",
     ].filter(Boolean).join(" "));
     text("analysis-status", `${number(summary.observed_seconds / 3600)} observed hours of ${number(summary.requested_seconds / 3600)}. Chart buckets: ${history.interval_seconds / 60} min. Calendar days: ${timezone}. Range: ${new Date(summary.from).toLocaleString()} - ${new Date(summary.to).toLocaleString()}. Retention: raw ${storage.policy.raw_days} days, five-minute ${storage.policy.five_minute_days} days, daily ${storage.policy.daily_days} days. ${[...new Set([...summary.warnings, ...history.warnings])].join(". ")}`);
@@ -791,13 +799,14 @@ async function refresh(automatic = false, attempt = 0): Promise<void> {
     thresholdBody.replaceChildren();
     const row = thresholdBody.insertRow();
     for (const cell of [
-      `${above6kw.threshold_w / 1000} kW`, `${number(above6kw.time_above_pct)}%`,
-      `${number(above6kw.energy_when_above_kwh, 3)} kWh`, `${number(above6kw.excess_energy_kwh, 3)} kWh`,
+      `${above6kw.threshold_w / 1000} kW`, above6kw.time_above_pct === null ? "Unavailable" : `${number(above6kw.time_above_pct)}%`,
+      above6kw.energy_when_above_kwh === null ? "Unavailable" : `${number(above6kw.energy_when_above_kwh, 3)} kWh`,
+      above6kw.excess_energy_kwh === null ? "Unavailable" : `${number(above6kw.excess_energy_kwh, 3)} kWh`,
       loadCost, excessCost,
     ]) row.insertCell().textContent = cell;
     const days = element<HTMLTableSectionElement>("days"); days.replaceChildren();
     text("days-status", peaks
-      ? `Five calendar days ending at the viewed window, newest first. Calendar timezone: ${peaks.timezone}. The final day may be partial. Costs cover observed energy only; excess cost prices only the portion above 6 kW. ${[...new Set([...peaks.warnings, ...peaks.daily_peaks.map(day => day.pricing.warning)])].join(" ")}`
+      ? `Five calendar days ending at the viewed window, newest first. Calendar timezone: ${peaks.timezone}. The final day may be partial. Costs cover observed peak-hour energy only; excess cost prices only the portion above 6 kW. ${[...new Set([...peaks.warnings, ...peaks.daily_peaks.map(day => day.peak_pricing.warning)])].join(" ")}`
       : `Daily peaks unavailable: ${peakError}`);
     for (const day of [...peaks?.daily_peaks ?? []].reverse()) {
       const row = days.insertRow();
@@ -813,10 +822,10 @@ async function refresh(automatic = false, attempt = 0): Promise<void> {
         `${number(day.coverage_pct)}%`,
       ]) row.insertCell().textContent = value;
       const cell = row.insertCell();
-      cell.textContent = day.pricing.enabled ? money(day.pricing.excess_energy_gbp) : "Pricing disabled";
+      cell.textContent = day.peak_pricing.enabled ? money(day.peak_pricing.excess_energy_gbp) : "Pricing disabled";
       cell.title = [
-        day.pricing.warning,
-        day.pricing.price_coverage_pct !== null ? `Applicable prices cover ${number(day.pricing.price_coverage_pct)}% of observed time above 6 kW.` : "",
+        day.peak_pricing.warning,
+        day.peak_pricing.price_coverage_pct !== null ? `Applicable prices cover ${number(day.peak_pricing.price_coverage_pct)}% of observed peak time above 6 kW.` : "",
       ].filter(Boolean).join(" ");
     }
     text("off-peak-status", tariffNote);
@@ -1071,7 +1080,7 @@ async function renderDashboard(): Promise<void> {
         <article><span class="channel">CH.02</span><p id="energy-label">Estimated import</p><strong id="energy">--</strong><small>Within the selected window</small></article>
         <article><span class="channel">CH.03</span><p id="peak-label">Sampled peak</p><strong id="peak">--</strong><small id="peak-hint">Highest observed reading</small></article>
         <article><span class="channel">CH.04</span><p>Observed coverage</p><strong id="coverage">--</strong><small id="coverage-hint">Within the selected window</small></article>
-        <article class="threshold-card"><span class="channel">CH.05</span><p>Time above 6 kW</p><strong id="above-6kw-time">--</strong>
+        <article class="threshold-card"><span class="channel">CH.05</span><p>Peak time above 6 kW</p><strong id="above-6kw-time">--</strong>
         <small>Energy while above: <span id="above-6kw-energy">--</span><br>Excess beyond 6 kW: <span id="above-6kw-excess">--</span><br>Cost while above: <span id="above-6kw-load-cost">--</span><br>Cost of excess: <span id="above-6kw-excess-cost">--</span><br><span id="above-6kw-hint">Observed within the selected window</span></small></article>
       </div>
     </section>
@@ -1084,8 +1093,11 @@ async function renderDashboard(): Promise<void> {
     <h3>Battery savings estimate</h3><p>Known estimated savings: <strong id="battery-savings-total">Unavailable</strong><br>
     Net ROI: <strong id="battery-savings-roi">Unavailable</strong><br>Remaining to pay back: <strong id="battery-savings-remaining">Unavailable</strong><br>
     Estimated countdown: <strong id="battery-savings-countdown">Unavailable</strong><br>Estimated breakeven: <strong id="battery-savings-date">Unavailable</strong></p>
-    <p id="battery-savings-results" class="note" role="status">Loading savings...</p>
+    <p id="battery-savings-status" class="note" role="status">Loading savings...</p>
+    <details id="battery-savings-details"><summary>Battery savings details</summary>
+    <p id="battery-savings-results" class="note"></p>
     <p class="note">Estimates savings from peak-rate household battery use only. Charge costs are allocated to discharged energy using the configured efficiency; unknown opening energy, EV charging and exports are excluded. No solar, export payments, maintenance or financing are included. ROI is (savings minus investment) / investment. Forecasts require nearly complete evidence and are not guaranteed.</p>
+    </details>
     <details><summary>Battery samples in selected window</summary><div class="table-scroll"><table><thead><tr><th scope="col">Time</th><th scope="col">State of charge</th><th scope="col">Charge power</th><th scope="col">Discharge power</th><th scope="col">Inverter export power</th><th scope="col">Inverter import power</th></tr></thead><tbody id="battery-readings"></tbody></table></div></details></section>
     </div>
     </div>
@@ -1142,7 +1154,7 @@ async function renderDashboard(): Promise<void> {
     </section><section id="inverters" class="inverters-band"><div class="section-heading"><div><p class="eyebrow">04 / REFERENCE COMPARISON</p><h2>Explore inverter sizing</h2></div><span id="inverter-window" class="local-badge">SELECTED WINDOW</span></div>
     <div class="table-scroll"><table><thead><tr><th scope="col">Inverter rating</th><th scope="col">Observed time above</th><th scope="col">Energy while above</th><th scope="col">Excess energy</th><th scope="col">Estimated cost while above</th><th scope="col">Estimated excess cost</th></tr></thead><tbody id="thresholds"></tbody></table></div>
     <p id="pricing-note" class="note"></p>
-    <p class="note">Energy while above includes the whole load during those periods. Excess energy includes only demand beyond the rating. Grid import can understate household demand when solar or a battery supplies power. The 6 kW comparison is not a G98/G99 compliance assessment.</p>
+    <p class="note">Threshold results include scheduled peak hours only; estimated EV bonus slots do not change the schedule. Energy while above includes the whole load during those periods. Excess energy includes only demand beyond the rating. Grid import can understate household demand when solar or a battery supplies power. The 6 kW comparison is not a G98/G99 compliance assessment.</p>
     <div id="daily-peaks" aria-labelledby="days-label"><h3 id="days-label">Daily sampled peaks</h3><p id="days-status" class="note"></p><div class="table-scroll"><table aria-describedby="days-status"><thead><tr><th scope="col">Local date</th><th scope="col">Peak demand</th><th scope="col">Coverage</th><th scope="col">Estimated excess cost above 6 kW</th></tr></thead><tbody id="days"></tbody></table></div></div></section>
     </main><main id="settings-page" hidden><section id="settings-section"><div class="page-heading"><div><p class="eyebrow">CONNECTION &amp; COLLECTION</p><h1>Settings</h1></div></div><form id="settings"><div class="settings-grid">
     <label>Octopus account number<input id="account" autocomplete="off" maxlength="64" placeholder="A-..."></label>

@@ -139,13 +139,18 @@ async def daily_analysis(
                     add_event("ev_transition", a, b)
                 ev = guarded
             episodes: list[tuple[int, int, int]] = []
+            peak_periods = await analytics.peak_periods(conn, device, start, end)
             for a, b, power in supported_segments(rows, start, end, ev if use_ev else None):
-                if power <= 6_000_000:
+                if power <= 6_000_000 or peak_periods is None:
                     continue
-                if episodes and episodes[-1][1] == a:
-                    episodes[-1] = (episodes[-1][0], b, max(episodes[-1][2], power))
-                else:
-                    episodes.append((a, b, power))
+                for left, right in peak_periods:
+                    x, y = max(a, left), min(b, right)
+                    if x >= y:
+                        continue
+                    if episodes and episodes[-1][1] == x:
+                        episodes[-1] = (episodes[-1][0], y, max(episodes[-1][2], power))
+                    else:
+                        episodes.append((x, y, power))
             for a, b, peak in episodes:
                 add_event("exceedance", a, b, peak // 1000)
         else:

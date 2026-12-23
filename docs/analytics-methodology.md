@@ -12,7 +12,7 @@ The public Kraken schema's grouping descriptions are inconsistent about represen
 
 For adjacent valid samples at `a` and `b`, hold the earlier demand constant over `[a,b)` only when `0 < b-a <= 30 seconds`. Both bounding demand samples must be valid. Longer gaps and invalid values are unknown. Never extrapolate the newest sample through the current time.
 
-Clip supported segments to each query and bucket boundary. A reading may contribute to the sampled peak even if it has no supported duration yet. Source cadence, rather than the 45-second polling interval, determines the supported-gap policy.
+Clip supported segments to each query and bucket boundary. A reading may contribute to the sampled peak even if it has no supported duration yet. Source cadence, rather than the polling interval, determines the supported-gap policy.
 
 ## Energy and thresholds
 
@@ -26,13 +26,16 @@ For threshold `T`:
 
 Demand exactly at the rating does not exceed it. Unevenly spaced readings are duration-weighted, not counted equally. If there is no observed duration, averages/percentages/energy are null rather than a misleading zero. Counters are cumulative and are never summed into energy.
 
-The dashboard's **Time above 6 kW** tile shows total supported duration, all import
-energy while above 6 kW, and excess energy beyond 6 kW for the selected meter and
-window. Duration is displayed in hours, minutes and seconds; energy is in kWh.
-These totals use the same summary as the inverter comparison table, including
-retained-range alignment. With no observed duration, all three values are
-unavailable; observed periods with no exceedance show zero. Missing periods are
-not included or extrapolated.
+The dashboard's **Peak time above 6 kW** tile, comparison table, daily excess
+cost and exceedance events include only published scheduled day/peak periods.
+Estimated EV bonus slots do not change this classification. The percentage uses
+observed scheduled peak duration as its denominator. Peak costs use the effective
+rate, including any eligible estimated bonus. A complete cached day/night
+schedule and sufficient retained detail are required for the selected range;
+otherwise peak results are unavailable. The cache covers a limited date range
+and flat-rate tariffs do not define peak hours. Existing API `thresholds` and
+`pricing` fields remain all-hours measures; peak results are supplied separately.
+Missing telemetry is not included or extrapolated.
 
 At 8 kW for two fully observed minutes, the 6 kW threshold gives 100% time above, 0.266666667 kWh while above and 0.066666667 kWh excess.
 
@@ -280,8 +283,8 @@ graph duration, uses the selected meter and analysis basis, and includes
 unavailable days without inventing peaks. UK DST days retain 23/25-hour coverage
 denominators. Expired EV history remains unknown.
 
-The daily table displays only the estimated cost of excess energy beyond 6 kW,
-using the same tariff calculation as the selected-window summary but clipped
+The daily table displays only the estimated scheduled-peak cost of excess energy beyond 6 kW,
+using the same peak tariff calculation as the selected-window summary but clipped
 to that calendar day's actual bounds. These estimates are independent of the
 graph duration and honor the selected meter and EV basis.
 No observed duration or incomplete applicable price coverage yields unavailable
@@ -306,8 +309,8 @@ may describe different supported periods, so their difference is not EV energy.
 The event log derives meter gaps from the complement of supported meter segments,
 EV gaps from missing known Recorder intervals, transition gaps from the existing
 exclusion guard, and exceedance episodes from contiguous supported segments
-strictly above 6 kW in the selected basis. Below-threshold time or missing evidence
-breaks an episode. Event detail requires raw readings; archives retain their
+strictly above 6 kW in the selected basis and scheduled peak periods. Below-threshold,
+off-peak or missing time breaks an episode. Event detail requires raw readings; archives retain their
 metrics without invented events. Logs show at most 200 chronological events,
 with the total count and truncation explained. Peak inspection zooms the chart
 without changing the day totals. Coverage, price availability and recovery

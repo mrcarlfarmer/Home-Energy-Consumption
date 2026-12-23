@@ -278,6 +278,74 @@ class Analytics:
             result.merge(m)
         return result
 
+    async def peak_periods(
+        self, conn: aiosqlite.Connection, device: str, start: int, end: int
+    ) -> list[tuple[int, int]] | None:
+        config = dict(await one(conn, "SELECT * FROM app_config WHERE singleton=1"))
+        if device != config["active_device_id"]:
+            return None
+        snapshot = await self.store.tariff_snapshot(conn, config)
+        if snapshot is None:
+            return None
+        rates = await self.store.tariff_rows(conn, snapshot["source"], start, end)
+        result: list[tuple[int, int]] = []
+        cursor = start
+        for rate in rates:
+            left, right = max(start, rate.start), min(end, rate.end)
+            if left != cursor or rate.band not in ("ECO7_DAY", "ECO7_NIGHT"):
+                return None
+            if rate.band == "ECO7_DAY":
+                if result and result[-1][1] == left:
+                    result[-1] = (result[-1][0], right)
+                else:
+                    result.append((left, right))
+            cursor = right
+        return result if cursor == end else None
+
+    async def peak_metrics(
+        self,
+        conn: aiosqlite.Connection,
+        device: str,
+        start: int,
+        end: int,
+        budget: list[int],
+        source: str | None,
+    ) -> tuple[Metrics | None, list[tuple[int, int]] | None]:
+        periods = await self.peak_periods(conn, device, start, end)
+        if periods is None:
+            return None, None
+        retained = await self.store.retention(conn, device)
+        result = Metrics()
+        for left, right in periods:
+            if source is None and (
+                left < retained["five_before_us"]
+                or (left < retained["raw_before_us"] and (left % BUCKET_US or right % BUCKET_US))
+            ):
+                return None, None
+            result.merge(await self.aggregate(conn, device, left, right, budget, source))
+        return result, periods
+
+    @staticmethod
+    def peak_thresholds(metrics: Metrics | None, observed: bool) -> list[dict[str, Any]]:
+        return [
+            {
+                "threshold_w": threshold,
+                "seconds_above": metrics.above[j] / 1_000_000
+                if metrics is not None and observed
+                else None,
+                "time_above_pct": 100 * metrics.above[j] / metrics.observed_us
+                if metrics is not None and metrics.observed_us
+                else None,
+                "energy_when_above_kwh": metrics.load[j] / 3_600_000
+                if metrics is not None and observed
+                else None,
+                "excess_energy_kwh": metrics.excess[j] / 3_600_000
+                if metrics is not None and observed
+                else None,
+            }
+            for j, threshold in enumerate(THRESHOLDS)
+        ]
+
     async def summary(
         self,
         start: int,
@@ -319,6 +387,17 @@ class Analytics:
                 )
                 left, date = right, date + timedelta(days=1)
             pricing = await self.price_threshold(conn, device, start, end, total, budget, source)
+            peak, periods = await self.peak_metrics(conn, device, start, end, budget, source)
+            peak_pricing = await self.price_threshold(
+                conn,
+                device,
+                start,
+                end,
+                peak,
+                budget,
+                source,
+                periods=periods if total.observed_us else None,
+            )
         thresholds = [
             {
                 "threshold_w": threshold,
@@ -339,11 +418,20 @@ class Analytics:
             "timezone": timezone,
             **describe(total, end - start),
             "thresholds": thresholds,
+            "peak_thresholds": self.peak_thresholds(
+                peak, bool(peak and peak.observed_us) or bool(periods == [] and total.observed_us)
+            ),
             "daily_peaks": days,
             "pricing": pricing,
+            "peak_pricing": peak_pricing,
             "method": EV_METHOD if source is not None else METHOD,
             "warnings": warnings
             + (EV_WARNINGS if source is not None else [])
+            + (
+                ["Peak-hour threshold unavailable: scheduled tariff or retained detail missing"]
+                if peak is None
+                else []
+            )
             + (["Incomplete telemetry coverage"] if total.observed_us < end - start else []),
         }
 
@@ -391,6 +479,9 @@ class Analytics:
                     )
                 else:
                     m = await self.aggregate(conn, device, left, right, budget)
+                peak, periods = await self.peak_metrics(
+                    conn, device, pricing_start, right, budget, source
+                )
                 days.append(
                     {
                         "date": date.isoformat(),
@@ -399,6 +490,16 @@ class Analytics:
                         **describe(m, right - left),
                         "pricing": await self.price_threshold(
                             conn, device, pricing_start, right, m, budget, source
+                        ),
+                        "peak_pricing": await self.price_threshold(
+                            conn,
+                            device,
+                            pricing_start,
+                            right,
+                            peak,
+                            budget,
+                            source,
+                            periods=periods if m.observed_us else None,
                         ),
                     }
                 )
@@ -418,9 +519,11 @@ class Analytics:
         device: str,
         start: int,
         end: int,
-        total: Metrics,
+        total: Metrics | None,
         budget: list[int],
         source: str | None,
+        *,
+        periods: list[tuple[int, int]] | None = None,
     ) -> dict[str, Any]:
         config = dict(await one(conn, "SELECT * FROM app_config WHERE singleton=1"))
         result: dict[str, Any] = {
@@ -435,6 +538,11 @@ class Analytics:
         }
         if not result["enabled"]:
             return result
+        if total is None:
+            result["warning"] = (
+                "Peak-hour cost unavailable: scheduled tariff or retained detail missing"
+            )
+            return result
         result["warning"] = PRICING_WARNING
         if device != config["active_device_id"]:
             result["warning"] = "Tariff pricing is only available for the configured active meter"
@@ -444,7 +552,7 @@ class Analytics:
             result["warning"] = "Fetch Octopus tariff pricing in Settings before estimating costs"
             return result
         result["fetched_at"] = iso(snapshot["fetched_at_us"])
-        if not total.observed_us:
+        if not total.observed_us and periods != []:
             result["warning"] = "No observed energy is available to price"
             return result
         resolved = await effective_rates(self.store, conn, config, device, start, end, snapshot)
@@ -453,37 +561,40 @@ class Analytics:
         if resolved.adjustment_enabled:
             result["warning"] = HOUSEHOLD_WARNING + ". " + " ".join(resolved.warnings)
         cost = PricedThreshold()
-        if source is not None:
-            for left in range(start, end, DAY_US):
-                right = min(end, left + DAY_US)
-                raw = await self.store.raw_rows(conn, device, left, right)
-                ev = await self.ev_exclusion_history(conn, source, left, right)
-                cost.add_segments(supported_segments(raw, left, right, ev), rates)
-        else:
-            retained = await self.store.retention(conn, device)
-            ends = [row.end for row in rates]
-            async for bucket, metrics in self.scan(conn, device, start, end, budget):
-                if not metrics.above[0]:
-                    continue
-                left = max(start, bucket)
-                if bucket < retained["five_before_us"]:
-                    zone = ZoneInfo(retained["archive_timezone"] or "UTC")
-                    date = datetime.fromisoformat(iso(bucket)).astimezone(zone).date()
-                    right = min(
-                        end,
-                        timestamp_us(
-                            datetime.combine(date + timedelta(days=1), time(), zone).isoformat()
-                        ),
-                    )
-                else:
-                    right = min(end, bucket + BUCKET_US)
-                index = bisect_right(ends, left)
-                rate = rates[index] if index < len(rates) else None
-                if rate is not None and rate.start <= left and rate.end >= right:
-                    cost.add_metrics(metrics, rate)
-                elif left >= retained["raw_before_us"]:
+        for period_start, period_end in periods if periods is not None else [(start, end)]:
+            if source is not None:
+                for left in range(period_start, period_end, DAY_US):
+                    right = min(period_end, left + DAY_US)
                     raw = await self.store.raw_rows(conn, device, left, right)
-                    cost.add_segments(supported_segments(raw, left, right), rates)
+                    ev = await self.ev_exclusion_history(conn, source, left, right)
+                    cost.add_segments(supported_segments(raw, left, right, ev), rates)
+            else:
+                retained = await self.store.retention(conn, device)
+                ends = [row.end for row in rates]
+                async for bucket, metrics in self.scan(
+                    conn, device, period_start, period_end, budget
+                ):
+                    if not metrics.above[0]:
+                        continue
+                    left = max(period_start, bucket)
+                    if bucket < retained["five_before_us"]:
+                        zone = ZoneInfo(retained["archive_timezone"] or "UTC")
+                        date = datetime.fromisoformat(iso(bucket)).astimezone(zone).date()
+                        right = min(
+                            period_end,
+                            timestamp_us(
+                                datetime.combine(date + timedelta(days=1), time(), zone).isoformat()
+                            ),
+                        )
+                    else:
+                        right = min(period_end, bucket + BUCKET_US)
+                    index = bisect_right(ends, left)
+                    rate = rates[index] if index < len(rates) else None
+                    if rate is not None and rate.start <= left and rate.end >= right:
+                        cost.add_metrics(metrics, rate)
+                    elif left >= retained["raw_before_us"]:
+                        raw = await self.store.raw_rows(conn, device, left, right)
+                        cost.add_segments(supported_segments(raw, left, right), rates)
         complete = cost.priced_us == total.above[0]
         result.update(
             available=complete,

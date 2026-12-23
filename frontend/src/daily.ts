@@ -12,7 +12,7 @@ const number = (value: number | null, digits = 2): string =>
 const cost = (pricing: PricingEstimate): string => !pricing.enabled ? "Pricing disabled"
   : pricing.excess_energy_gbp === null ? "Unavailable"
   : new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" }).format(pricing.excess_energy_gbp);
-const hours = (seconds: number): string => `${number(seconds / 3600)} h`;
+const hours = (seconds: number | null): string => seconds === null ? "Unavailable" : `${number(seconds / 3600)} h`;
 const sumSeconds = (periods: { from: string; to: string }[]): number =>
   periods.reduce((total, row) => total + (Date.parse(row.to) - Date.parse(row.from)) / 1000, 0);
 
@@ -206,7 +206,7 @@ export class DailyPage {
       <p class="note">Zero EV power is hidden. Gaps are unknown, not zero; incomplete bucket means are not drawn. ${this.data!.exclude_ev ? "The dashed grid peak reference uses the same buckets but can have different supported periods." : "Peaks are sampled grid import, not continuous household load."}</p></section>`;
   }
   private demand(): string {
-    const data = this.data!, summary = this.summary(), threshold = summary.thresholds[0];
+    const data = this.data!, summary = this.summary(), threshold = summary.peak_thresholds[0];
     const overlap = data.peak_overlaps_ev;
     const peakNote = summary.sampled_peak_at
       ? `At ${this.clock(summary.sampled_peak_at)}; gaps may hide a higher peak`
@@ -214,18 +214,18 @@ export class DailyPage {
     return `<section class="metrics day-metrics" aria-label="Daily metrics">
       ${this.metric(data.exclude_ev ? "Derived non-EV peak" : "Sampled grid peak", summary.sampled_peak_w === null ? "Unavailable" : `${number(summary.sampled_peak_w / 1000)} kW`, peakNote, true)}
       ${this.metric("Observed import", summary.import_energy_kwh === null ? "Unavailable" : `${number(summary.import_energy_kwh)} kWh`, "Observed energy, not an extrapolated daily total")}
-      ${this.metric("Estimated excess cost >6 kW", cost(summary.pricing), "Only energy beyond 6 kW at applicable rates")}
+      ${this.metric("Peak-hour excess cost >6 kW", cost(summary.peak_pricing), "Only peak-hour energy beyond 6 kW at applicable rates")}
       ${this.metric("Usable coverage", `${number(summary.coverage_pct)}%`, data.exclude_ev ? "Joint meter / Ohme, minus transition gaps" : "Within the requested calendar day")}</section>
       <div class="day-grid">${this.graph()}<aside class="day-panel day-findings"><p class="eyebrow">WHAT THE DATA SUPPORTS</p><h2>Day findings</h2>
       <article><h3>${summary.sampled_peak_w === null ? "No supported peak" : overlap === true ? "The selected peak overlaps recorded EV charging" : overlap === false ? "The peak does not overlap recorded positive EV power" : "EV attribution is unavailable"}</h3>
       <p>${overlap === true ? "Charger power was positive at the peak timestamp. This is evidence of overlap, not an appliance diagnosis or a claim that EV charging caused the entire peak." : "A grid curve alone cannot identify EV charging or individual appliances. Missing evidence is not proof that the charger was off."}</p><a href="${escape(this.link(this.date, "ev"))}">See charging evidence &rarr;</a></article>
-      <article><h3>Separate peak height from excess energy</h3><p>${summary.observed_seconds ? `${hours(threshold.seconds_above)} above 6 kW in supported time. The estimated excess cost prices only demand beyond the reference, not the entire load.` : "No supported duration is available; energy and cost are unavailable, not zero."}</p><button class="secondary" id="day-inspect" ${summary.sampled_peak_at ? "" : "disabled"}>Inspect peak window &rarr;</button></article>
+      <article><h3>Separate peak height from excess energy</h3><p>${threshold.seconds_above !== null ? `${hours(threshold.seconds_above)} above 6 kW in supported scheduled peak hours. The estimated excess cost prices only demand beyond the reference, not the entire load.` : "Peak-hour threshold results are unavailable."}</p><button class="secondary" id="day-inspect" ${summary.sampled_peak_at ? "" : "disabled"}>Inspect peak window &rarr;</button></article>
       <article><h3>${summary.coverage_pct < 100 ? "Do not infer a complete-day total" : "Supported is not the same as continuous"}</h3><p>Missing periods may hide additional demand. Sampled peaks can miss short surges. The 6 kW reference is not a battery-sizing recommendation.</p><a href="${escape(this.link(this.date, "coverage"))}">Inspect evidence &rarr;</a></article></aside></div>
       <div class="day-two"><section class="day-panel"><p class="eyebrow">REFERENCE COMPARISON</p><h2>What a 6 kW rating would not cover</h2><dl class="day-facts">
-      ${this.fact("Observed time above 6 kW", summary.observed_seconds ? hours(threshold.seconds_above) : "Unavailable")}
+      ${this.fact("Observed peak time above 6 kW", hours(threshold.seconds_above))}
       ${this.fact("Whole-load energy while above", threshold.energy_when_above_kwh === null ? "Unavailable" : `${number(threshold.energy_when_above_kwh, 3)} kWh`)}
       ${this.fact("Only the energy beyond 6 kW", threshold.excess_energy_kwh === null ? "Unavailable" : `${number(threshold.excess_energy_kwh, 3)} kWh`)}
-      ${this.fact("Estimated cost of that excess", cost(summary.pricing))}</dl><p class="note">${escape(summary.pricing.warning)}. Costs cover observed energy only. Exceeding 6 kW is not itself an Octopus penalty.</p></section>
+      ${this.fact("Estimated cost of that excess", cost(summary.peak_pricing))}</dl><p class="note">${escape(summary.peak_pricing.warning)}. Costs cover observed peak-hour energy only. Exceeding 6 kW is not itself an Octopus penalty.</p></section>
       <section class="day-panel"><p class="eyebrow">SAME DAY / SAME EVIDENCE</p><h2>Grid and non-EV side by side</h2>${this.comparison()}
       <p class="note">The two bases can have different supported periods. Subtracting these energy totals does not measure EV energy. Solar or a battery can make non-EV grid import lower than household load.</p></section></div>`;
   }
@@ -265,13 +265,13 @@ export class DailyPage {
       <div class="day-grid">${this.graph()}<aside class="day-panel"><p class="eyebrow">WHY THE RATE APPLIES</p><h2>Charging minutes are not tariff minutes</h2>
       <p>Under the configured Savings-only policy, recorded positive EV power can earn the household night rate for the matching settlement half-hour.</p>
       <dl class="day-facts">${this.fact("Policy", tariff.adjustment_enabled ? `Prioritise Savings from ${data.ev_savings_from ?? "configured date"}` : "Bonus-rate assumption not active for this meter")}
-      ${this.fact("Observed excess cost", cost(summary.pricing))}
-      ${this.fact("Price coverage of supported exceedances", summary.pricing.price_coverage_pct === null ? "Unavailable" : `${number(summary.pricing.price_coverage_pct)}%`)}</dl>
+      ${this.fact("Observed peak-hour excess cost", cost(summary.peak_pricing))}
+      ${this.fact("Price coverage of supported peak-hour exceedances", summary.peak_pricing.price_coverage_pct === null ? "Unavailable" : `${number(summary.peak_pricing.price_coverage_pct)}%`)}</dl>
       <p class="note">Transition guards do not remove original charging evidence or revoke bonus entitlement. Prices include VAT; these are estimates, not supplier-confirmed billing slots.</p></aside></div>
       <section class="day-panel"><div class="section-heading"><div><p class="eyebrow">THE AUDIT TRAIL</p><h2>Charging evidence &amp; applicable household rates</h2></div></div>
       <p class="note">Local times in ${escape(this.timezone)}. Actual charging and tariff slots are separate rows; values clip to this day's requested bounds.</p>
       <div class="table-scroll"><table><thead><tr><th>Period / evidence</th><th>From</th><th>To</th><th>Household rate including VAT</th></tr></thead><tbody>${periods.slice(0, 200).map(row => `<tr><td>${row.label}</td><td>${escape(this.clock(clip(row.from, true)))}</td><td>${escape(this.clock(clip(row.to, false)))}</td><td>${escape(row.price)}</td></tr>`).join("") || '<tr><td colspan="4">No retained charging or applicable tariff evidence for this day. This is not proof of no charging.</td></tr>'}</tbody></table></div>
-      <p class="note">${periods.length > 200 ? `Showing the first 200 of ${periods.length} evidence/rate rows. ` : ""}${escape([summary.pricing.warning, ...tariff.warnings].join(" "))} Price coverage concerns observed above-threshold time, not the full day's telemetry. Missing prices yield unavailable costs, not zero.</p></section>`;
+      <p class="note">${periods.length > 200 ? `Showing the first 200 of ${periods.length} evidence/rate rows. ` : ""}${escape([summary.peak_pricing.warning, ...tariff.warnings].join(" "))} Price coverage concerns observed peak-hour above-threshold time, not the full day's telemetry. Missing prices yield unavailable costs, not zero.</p></section>`;
   }
   private coverage(): string {
     const data = this.data!, summary = this.summary();
@@ -290,7 +290,7 @@ export class DailyPage {
       ${health("Joint meter / Ohme", data.coverage.joint_seconds, "Intersection of supported sources, before charging transition guards.")}
       ${health("EV-excluded analysis", data.coverage.adjusted_seconds, "Joint support after transition uncertainty; overlapping gaps count once.")}</section>
       <section class="day-panel"><p class="eyebrow">HOW TO READ THIS DAY</p><h2>What we can and cannot conclude</h2><ul class="day-reading">
-      <li><strong>Supported:</strong> observed energy and peaks within usable intervals.</li><li><strong>Not supported:</strong> a full-day total or a claim that unseen periods had no higher peak.</li><li><strong>Attribution:</strong> recorded EV power, not appliance identity inferred from a grid curve.</li><li><strong>Excess cost:</strong> ${escape(cost(summary.pricing))}. ${escape(summary.pricing.warning)}</li><li><strong>Comparison:</strong> differences in coverage can explain differences in reported metrics.</li></ul></section></div>
+      <li><strong>Supported:</strong> observed energy and peaks within usable intervals.</li><li><strong>Not supported:</strong> a full-day total or a claim that unseen periods had no higher peak.</li><li><strong>Attribution:</strong> recorded EV power, not appliance identity inferred from a grid curve.</li><li><strong>Excess cost:</strong> ${escape(cost(summary.peak_pricing))}. ${escape(summary.peak_pricing.warning)}</li><li><strong>Comparison:</strong> differences in coverage can explain differences in reported metrics.</li></ul></section></div>
       <section class="day-panel"><p class="eyebrow">DAY EVENT LOG</p><h2>Events and uncertainty</h2><p class="note">${data.raw_available ? "Observed periods only. Missing evidence closes an episode; it never bridges it." : "Detailed events require retained raw readings. Archive gaps and EV activity are not reconstructed."}</p>
       <div class="table-scroll"><table><thead><tr><th>From</th><th>To</th><th>Event</th><th>Meaning</th><th>Action</th></tr></thead><tbody>${data.events.map((row, index) => `<tr><td>${escape(this.clock(row.from))}</td><td>${escape(this.clock(row.to))}</td><td>${details[row.kind].title}${row.peak_w === null ? "" : ` (${number(row.peak_w / 1000)} kW)`}</td><td class="day-event-note">${details[row.kind].note}</td><td><button class="secondary" data-day-event="${index}">Inspect</button></td></tr>`).join("") || `<tr><td colspan="5">${data.raw_available ? "No detailed events in the supported evidence." : "Detailed event data is unavailable at the retained resolution."}</td></tr>`}</tbody></table></div>
       <p class="note">${data.event_count > data.events.length ? `Showing ${data.events.length} of ${data.event_count} events, ordered by start time. ` : ""}Known transition-guard duration: ${data.coverage.ev_seconds === null ? "Unavailable" : hours(sumSeconds(data.transition_gaps))}; only overlaps with valid meter time reduce joint coverage.</p></section>

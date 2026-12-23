@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { DailyPeaks } from "../src/api";
 
-test.use({ baseURL: "http://127.0.0.1:8769" });
+test.use({ baseURL: "http://127.0.0.1:8771" });
 
 test("tariff settings fetch prices and estimate both grid and EV-excluded threshold costs", async ({ page }) => {
   const errors: string[] = [];
@@ -39,14 +39,14 @@ test("tariff settings fetch prices and estimate both grid and EV-excluded thresh
       const row = page.locator("#days tr").nth(index);
       await expect(row.locator("td").nth(0)).toHaveText(day.date);
       await expect(row.locator("td")).toHaveCount(4);
-      const cost = day.pricing.excess_energy_gbp;
+      const cost = day.peak_pricing.excess_energy_gbp;
       await expect(row.locator("td").nth(3)).toHaveText(cost === null ? "Unavailable" : gbp.format(cost));
-      totalExcess += day.pricing.excess_energy_gbp ?? 0;
+      totalExcess += day.peak_pricing.excess_energy_gbp ?? 0;
     }
     expect(totalExcess).toBeCloseTo(excess, 8);
   };
   await checkDaily(gridDaily, 1.2);
-  await expect(page.locator("#days-status")).toContainText("Costs cover observed energy only");
+  await expect(page.locator("#days-status")).toContainText("Costs cover observed peak-hour energy only");
   const evDailyResponse = page.waitForResponse(response => new URL(response.url()).pathname === "/api/analytics/daily-peaks");
   await page.getByRole("switch", { name: "Exclude EV charging", exact: true }).check();
   await expect(page.locator("#above-6kw-load-cost")).toHaveText("£1.16");
@@ -55,11 +55,11 @@ test("tariff settings fetch prices and estimate both grid and EV-excluded thresh
   await page.route("**/api/analytics/summary?**", async route => {
     const response = await route.fetch();
     const summary = await response.json();
-    summary.pricing.available = false;
-    summary.pricing.energy_when_above_gbp = null;
-    summary.pricing.excess_energy_gbp = null;
-    summary.pricing.price_coverage_pct = 50;
-    summary.pricing.warning = "Some applicable tariff prices are missing.";
+    summary.peak_pricing.available = false;
+    summary.peak_pricing.energy_when_above_gbp = null;
+    summary.peak_pricing.excess_energy_gbp = null;
+    summary.peak_pricing.price_coverage_pct = 50;
+    summary.peak_pricing.warning = "Some applicable tariff prices are missing.";
     await route.fulfill({ response, json: summary });
   });
   await page.getByRole("button", { name: "7 days", exact: true }).click();

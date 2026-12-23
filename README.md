@@ -7,7 +7,7 @@ A private Octopus Home Mini electricity dashboard for an x86-64 host running Lin
 - Live grid demand and separate collection, freshness, storage and connection indicators over SSE.
 - Responsive architectural-grid UI with light mode by default, a dark-mode switch on the sign-in page and dashboard, a browser-saved theme preference and theme-aware charts.
 - 5-minute through 30-day shortcuts (including 12 hours), custom history, sampled peaks and an expanded five-day peaks table.
-- Reference comparison at 6 kW: observed time above the rating, all energy during those periods, and only the excess energy.
+- Reference comparison at 6 kW during scheduled peak hours: observed time above the rating, all energy during those periods, and only the excess energy.
 - Optional Octopus household tariff pricing, with separate estimated costs for all energy while above 6 kW and only the excess.
 - Optional Intelligent Octopus Go bonus half-hours inferred from Ohme history under an explicit Prioritise Savings assumption.
 - Optional Ohme power history from Home Assistant, with a separate EV-excluded analysis view and joint-data coverage.
@@ -17,6 +17,10 @@ A private Octopus Home Mini electricity dashboard for an x86-64 host running Lin
 - Settings for API-key replacement, account/meter discovery, connectivity testing and polling control; password-protected by default, with explicit password-free LAN access available.
 - Always-on collection, restart-safe gap recovery, bounded storage, 30-day raw / 396-day five-minute / ten-year daily history, and gap/coverage reporting with local-calendar/DST handling.
 - Verified AMD64 container builds, hash-locked dependencies and a 140 MiB container memory guardrail.
+
+The peak-hour comparison requires a cached supported Octopus day/night schedule
+covering the selected range. Without one, or without sufficient retained detail,
+the comparison is unavailable rather than assuming a schedule.
 
 **Measurement limitations:** this is sampled grid import, not necessarily total household demand when solar/batteries supply power. Missing telemetry is unknown, not zero. Results are estimates, not billing reconciliation, an inverter installation design or a G98/G99 compliance decision.
 
@@ -89,7 +93,7 @@ setting `ENERGY_DATA_DIRECTORY` for Compose.
 4. Set the build version from Git and run `docker compose up -d --build`, following the [deployment commands](docs/deployment.md).
 5. Open your configured HTTPS address on port 8443, sign in and enter your Octopus API key/account. Test connectivity to discover the electricity meter, select it, then save with polling enabled.
 
-The device ID is the **electricity smart meter EUI-64**, not the Home Mini serial number. Polling defaults to 120 seconds. No port forwarding or external dashboard service is required.
+The device ID is the **electricity smart meter EUI-64**, not the Home Mini serial number. Polling defaults to 300 seconds. No port forwarding or external dashboard service is required.
 
 ## Back up the database before upgrading
 

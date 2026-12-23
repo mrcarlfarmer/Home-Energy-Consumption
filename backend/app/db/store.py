@@ -111,6 +111,7 @@ class Store:
                         "014_ev_recovery.sql",
                         "015_battery_savings.sql",
                         "016_battery_savings_accounting.sql",
+                        "017_polling_cadence.sql",
                     )
                     if version > len(migrations):
                         raise RuntimeError("Database schema is newer than this application")

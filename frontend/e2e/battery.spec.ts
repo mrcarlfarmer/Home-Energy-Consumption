@@ -56,8 +56,31 @@ test("battery savings settings and estimated payback", async ({ page }) => {
   await expect(page.locator("#battery-savings-roi")).toHaveText("-89.7%");
   await expect(page.locator("#battery-savings-countdown")).toHaveText("299 days");
   await expect(page.locator("#battery-savings-date")).toContainText("2026");
+  const details = page.locator("#battery-savings-details");
+  await expect(details).not.toHaveAttribute("open", "");
+  await expect(page.locator("#battery-savings-results")).toBeHidden();
+  await page.getByText("Battery savings details", { exact: true }).click();
+  await expect(details).toHaveAttribute("open", "");
+  await expect(page.locator("#battery-savings-results")).toBeVisible();
   await expect(page.locator("#battery-savings-results")).toContainText("savings are incomplete");
   await expect(page.locator("#battery-savings-results")).toContainText("without filling data gaps");
+  await expect(details).toContainText("Estimates savings from peak-rate household battery use only.");
+  await page.getByText("Battery savings details", { exact: true }).click();
+  await expect(page.locator("#battery-savings-results")).toBeHidden();
+});
+
+test("battery savings errors stay visible while details are collapsed", async ({ page }) => {
+  await page.route("**/api/config", async route => {
+    const response = await route.fetch();
+    const config = await response.json();
+    config.foxess_enabled = true;
+    await route.fulfill({ response, json: config });
+  });
+  await page.route("**/api/battery/savings", route => route.fulfill({ status: 503, body: "unavailable" }));
+  await page.goto("/");
+  await expect(page.locator("#battery-savings-details")).not.toHaveAttribute("open", "");
+  await expect(page.locator("#battery-savings-status")).toBeVisible();
+  await expect(page.locator("#battery-savings-status")).toContainText("Savings unavailable");
 });
 
 test("FoxESS settings redact the key and show sampled battery data", async ({ page }) => {

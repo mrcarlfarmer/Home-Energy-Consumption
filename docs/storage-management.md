@@ -37,6 +37,10 @@ other configured intervals unchanged, and resumes recovery paused specifically
 by `graphql_KT-GB-4039`. Back up before upgrading; older applications reject
 schema 11 and require a compatible backup for rollback.
 
+Schema 17 changes the former 120-second default to 300 seconds, leaving other
+configured intervals unchanged. Back up before upgrading; older applications
+require a compatible backup for rollback.
+
 Schema 12 adds FoxESS settings and battery sample storage. Back up before
 upgrading; older application versions reject schema 12 and require a compatible
 backup for rollback. Battery samples expire after the configured raw retention
@@ -213,9 +217,9 @@ then processes it locally in fifteen-minute windows and bounded ingestion batche
 Recovery and live requests share the rate governor. After the first live poll,
 recovery can take the next scheduled slot; subsequent recovery requests are spaced
 by at least five live polls. Recovery replaces a live slot rather than adding calls.
-At the default 120-second interval this is approximately 30 telemetry requests per
-hour, with a possible four-minute gap between live polls during recovery. The live
-window extends back to the last stored reading, up to one hour, to cover such gaps.
+At the default 300-second interval this is approximately 12 telemetry requests per
+hour, with a possible ten-minute gap between live polls during recovery. The live
+window extends back to the last stored reading, up to six hours, to cover such gaps.
 Other applications can consume the same upstream allowance. Small overlaps account
 for ten-second bucket rounding; source timestamps deduplicate retries. Cursor advancement occurs
 only after ingestion, so a crash can repeat work safely. Revision/device changes
@@ -232,7 +236,10 @@ retried in smaller ranges. If Octopus rejects a full range as too old, recovery
 falls back to fifteen-minute requests so newer available data can still be recovered.
 Fewer calls reduce rate-limit pressure but cannot eliminate upstream throttling.
 
-Transient network/throttle failures retain the cursor and use existing backoff.
+Transient network/throttle failures retain the cursor. An upstream rate limit
+increases the shared polling interval (up to one hour), respecting longer
+`Retry-After` values. After twelve successful telemetry requests the increased
+interval is gradually reduced; the adaptation resets on process restart.
 An unretryable historical-only contract error pauses backfill without stopping live
 collection. The cursor and safe error code survive restarts; saving settings or a
 successful test of saved connectivity resumes it. Authentication failures still
