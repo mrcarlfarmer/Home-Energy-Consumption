@@ -3,10 +3,62 @@ import time
 from pathlib import Path
 
 import httpx
+import pytest
+from app.export import ExportReport
 from app.kraken import Kraken
 from app.main import create_app
 from app.settings import Settings
 from app.streaming import Hub
+
+
+async def test_export_history_checks_range_and_meter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def history(self, config, start, end):
+        return [{"from": "2026-01-01T00:00:00Z", "to": "2026-01-01T00:30:00Z", "energy_kwh": 0.1}]
+
+    monkeypatch.setattr(ExportReport, "history", history)
+    app = create_app(
+        Settings(
+            database=tmp_path / "export.sqlite3",
+            auth_required=False,
+            secure=False,
+            allowed_hosts=("testserver",),
+            allowed_origins=("http://testserver",),
+            start_workers=False,
+        )
+    )
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+            headers={"Origin": "http://testserver"},
+        ) as client,
+    ):
+        auth = (await client.get("/api/auth/session")).json()
+        client.headers["X-CSRF-Token"] = auth["csrf_token"]
+        device = "AA-BB-CC-DD-EE-FF-00-11"
+        response = await client.post(
+            "/api/config",
+            json={
+                "expected_revision": 1,
+                "api_key": "test-key",
+                "account_number": "A-TEST",
+                "active_device_id": device,
+            },
+        )
+        assert response.status_code == 200
+        params = {"from": "2026-01-01T00:00:00Z", "to": "2026-01-02T00:00:00Z", "device_id": device}
+        response = await client.get("/api/export/history", params=params)
+        assert response.status_code == 200
+        assert response.json()["slots"][0]["energy_kwh"] == 0.1
+        assert (
+            await client.get("/api/export/history", params={**params, "device_id": "other"})
+        ).status_code == 422
+        assert (
+            await client.get("/api/export/history", params={**params, "to": "2026-02-02T00:00:00Z"})
+        ).status_code == 422
 
 
 async def test_login_config_redaction_csrf_and_bounds(tmp_path: Path) -> None:

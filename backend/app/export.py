@@ -44,6 +44,98 @@ class ExportReport:
         except (ValueError, UnicodeDecodeError) as exc:
             raise KrakenError("export_supplier_invalid_json") from exc
 
+    async def meter(self, config: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
+        account, key = config["account_number"], config["octopus_api_key"]
+        if not account or not key:
+            raise KrakenError("export_account_not_configured")
+        if not re.fullmatch(r"[A-Za-z0-9-]{1,64}", account):
+            raise KrakenError("export_invalid_account")
+        data = await self.get(f"accounts/{account}/", key)
+        try:
+            properties = data["properties"]
+            if not isinstance(properties, list) or len(properties) > 100:
+                raise ValueError
+            points = []
+            for prop in properties:
+                if not isinstance(prop, dict) or not isinstance(
+                    prop.get("electricity_meter_points"), list
+                ):
+                    raise ValueError
+                for point in prop["electricity_meter_points"]:
+                    if not isinstance(point, dict):
+                        raise ValueError
+                    if point.get("is_export") is True:
+                        points.append(point)
+            if len(points) != 1:
+                raise KrakenError("export_meter_not_found_or_ambiguous")
+            point = points[0]
+            mpan, meters = point["mpan"], point["meters"]
+            if (
+                not isinstance(mpan, str)
+                or not re.fullmatch(r"\d{13}", mpan)
+                or not isinstance(meters, list)
+                or len(meters) != 1
+            ):
+                raise KrakenError("export_meter_not_found_or_ambiguous")
+            serial = meters[0]["serial_number"]
+            if not isinstance(serial, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", serial):
+                raise ValueError
+        except (KeyError, TypeError, ValueError) as exc:
+            raise KrakenError("export_supplier_invalid_account") from exc
+        return mpan, serial, point
+
+    async def history(self, config: dict[str, Any], start: int, end: int) -> list[dict[str, Any]]:
+        async with self.lock:
+            mpan, serial, _ = await self.meter(config)
+            key = config["octopus_api_key"]
+            result: dict[int, tuple[int, Decimal]] = {}
+            left = start // HALF_HOUR_US * HALF_HOUR_US
+            for page in range(1, 4):
+                readings = await self.get(
+                    f"electricity-meter-points/{mpan}/meters/{serial}/consumption/",
+                    key,
+                    {
+                        "period_from": iso(left),
+                        "period_to": iso(end),
+                        "page_size": "1500",
+                        "page": str(page),
+                        "order_by": "period",
+                    },
+                )
+                try:
+                    rows, next_page = readings["results"], readings["next"]
+                    if (
+                        not isinstance(rows, list)
+                        or len(rows) > 1500
+                        or (next_page is not None and not isinstance(next_page, str))
+                    ):
+                        raise ValueError
+                    for row in rows:
+                        a, b = (
+                            timestamp_us(row["interval_start"]),
+                            timestamp_us(row["interval_end"]),
+                        )
+                        value = Decimal(str(row["consumption"]))
+                        if (
+                            isinstance(row["consumption"], bool)
+                            or not value.is_finite()
+                            or not 0 <= value <= 1000
+                            or b - a != HALF_HOUR_US
+                            or a % HALF_HOUR_US
+                            or a in result
+                        ):
+                            raise ValueError
+                        if a < end and b > start and b <= now_us():
+                            result[a] = (b, value)
+                except (KeyError, TypeError, ValueError, OverflowError, InvalidOperation) as exc:
+                    raise KrakenError("export_supplier_invalid_readings") from exc
+                if next_page is None:
+                    return [
+                        {"from": iso(a), "to": iso(b), "energy_kwh": float(value)}
+                        for a, (b, value) in sorted(result.items())
+                    ]
+            raise KrakenError("export_supplier_pagination_limit")
+
     async def today(
         self, config: dict[str, Any], requested_date: str | None = None
     ) -> dict[str, Any]:
@@ -70,37 +162,8 @@ class ExportReport:
         if start % HALF_HOUR_US or end % HALF_HOUR_US:
             raise KrakenError("export_timezone_not_aligned")
         async with self.lock:
-            data = await self.get(f"accounts/{account}/", key)
+            mpan, serial, point = await self.meter(config)
             try:
-                properties = data["properties"]
-                if not isinstance(properties, list) or len(properties) > 100:
-                    raise ValueError
-                points = []
-                for prop in properties:
-                    if not isinstance(prop, dict) or not isinstance(
-                        prop.get("electricity_meter_points"), list
-                    ):
-                        raise ValueError
-                    for point in prop["electricity_meter_points"]:
-                        if not isinstance(point, dict):
-                            raise ValueError
-                        if point.get("is_export") is True:
-                            points.append(point)
-                if len(points) != 1:
-                    raise KrakenError("export_meter_not_found_or_ambiguous")
-                point = points[0]
-                mpan = point["mpan"]
-                meters = point["meters"]
-                if (
-                    not isinstance(mpan, str)
-                    or not re.fullmatch(r"\d{13}", mpan)
-                    or not isinstance(meters, list)
-                    or len(meters) != 1
-                ):
-                    raise KrakenError("export_meter_not_found_or_ambiguous")
-                serial = meters[0]["serial_number"]
-                if not isinstance(serial, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", serial):
-                    raise ValueError
                 agreements = point["agreements"]
                 if not isinstance(agreements, list) or len(agreements) > 100:
                     raise ValueError

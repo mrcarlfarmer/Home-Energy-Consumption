@@ -1,6 +1,7 @@
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
-import type { BatteryData, History, TariffStatus } from "./api";
+import type { BatteryData, ExportHistory, History, TariffStatus } from "./api";
+import { exportChartData } from "./export-chart";
 
 type BatteryHistory = Pick<BatteryData, "from" | "to" | "readings">;
 // Allow jitter around the five-minute FoxESS polling interval without bridging long gaps.
@@ -21,6 +22,7 @@ export class DemandChart {
   private observer: ResizeObserver;
   private lastArgs?: [History, TariffStatus["rates"], TariffStatus["charging"], TariffStatus["unresolved"], ChartContext];
   private battery?: BatteryHistory;
+  private exported?: ExportHistory;
   private suppressingScale = false;
   constructor(
     private target: HTMLElement,
@@ -42,6 +44,11 @@ export class DemandChart {
     const previous = history && this.matchingBattery(history);
     this.battery = data;
     if (history && (previous?.readings.length || this.matchingBattery(history)?.readings.length)) this.redraw();
+  }
+  setExport(data?: ExportHistory): void {
+    if (!data && !this.exported) return;
+    this.exported = data;
+    if (this.lastArgs) this.redraw();
   }
   update(
     history: History, rates: TariffStatus["rates"],
@@ -98,6 +105,15 @@ export class DemandChart {
       series[0].label = "Time";
       // Other series' timestamps are undefined, not explicit gaps in this series.
       data = uPlot.join([data, batteryData]);
+    }
+    const exported = this.exported;
+    const exportSlots = exported && Date.parse(exported.from) === Date.parse(history.from)
+      && Date.parse(exported.to) === Date.parse(history.to) ? exported.slots : [];
+    if (exportSlots.length) {
+      series[0].label = "Time";
+      series.push({ label: "Grid export per half-hour (kWh)", scale: "export", stroke: color("--chart-export"),
+        width: 2, spanGaps: false, points: { show: false } });
+      data = uPlot.join([data, exportChartData(exportSlots)]);
     }
     const seconds = (intervals: { from: string; to: string }[]): number[][] => intervals.map(interval => [
       new Date(interval.from).getTime() / 1000, new Date(interval.to).getTime() / 1000,
@@ -174,6 +190,7 @@ export class DemandChart {
       scales: {
         x: { min: new Date(history.from).getTime() / 1000, max: new Date(history.to).getTime() / 1000 },
         ...(hasSoC ? { soc: { range: [0, 100] as [number, number] } } : {}),
+        ...(exportSlots.length ? { export: { auto: true } } : {}),
       },
       hooks: {
         drawClear: [shadeOffPeak], draw: [drawThreshold],
@@ -201,6 +218,8 @@ export class DemandChart {
         ...(hasSoC ? [{ ...axis, scale: "soc", side: 1 as const, size: 44,
           stroke: color("--chart-battery-soc"), grid: { show: false },
           values: (_plot: uPlot, splits: number[]) => splits.map(value => `${value}%`) }] : []),
+        ...(exportSlots.length ? [{ ...axis, scale: "export", side: 1 as const, size: 55,
+          stroke: color("--chart-export"), label: "Export (kWh / half-hour)", grid: { show: false } }] : []),
       ],
     }, data, this.target);
   }
@@ -223,6 +242,7 @@ export class DemandChart {
   }
   clear(): void {
     this.lastArgs = undefined;
+    this.exported = undefined;
     this.plot?.destroy(); this.plot = undefined;
     this.indicators({ offPeak: false, bonus: false, charging: false, unresolved: false, threshold: false });
   }

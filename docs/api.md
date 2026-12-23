@@ -24,6 +24,7 @@ Dashboard sessions survive routine application/container restarts and expire 12 
 |---|---|
 | `GET /api/config` | Redacted configuration, revision, `has_api_key`, device labels and fixed thresholds |
 | `GET /api/export/today` | Supplier-reported export half-hours for today, or an optional `date=YYYY-MM-DD`, in the configured timezone, with estimated outgoing value |
+| `GET /api/export/history` | Supplier-reported export half-hours overlapping `from`/`to`, for the active `device_id`, up to 31 days |
 | `POST /api/config` | Partial update with mandatory `expected_revision`; returns new redacted configuration |
 | `POST /api/config/test` | Optional draft key/account/device; absent fields use saved settings, no configuration/readings are saved |
 | `POST /api/home-assistant/test` | Optional draft `home_assistant_url`, `home_assistant_token`, `home_assistant_entity`; checks current power and recent history without saving |
@@ -37,6 +38,8 @@ readings are not zero. The coverage counts identify incomplete days. The value
 uses published outgoing rates and is an estimate, not a confirmed payment;
 unpriced exported slots make the total value unavailable. Results are not
 stored locally and are independent of sampled inverter export power.
+Export history includes reported zero-energy slots, excludes incomplete slots,
+and does not fill missing half-hours. It is fetched on demand without rates.
 
 The configured polling interval defaults to 300 seconds. Upstream throttling can
 temporarily increase the effective interval shared by live and recovery requests;

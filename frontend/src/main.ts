@@ -1,4 +1,4 @@
-import { api, ApiError, authenticationRequired, BatteryData, BatteryRecovery, BatterySavings, Config, DailyPeaks, Device, EVRecovery, ExportReport, History, RecoveryStatus, session, Snapshot, StorageStatus, Summary, TariffStatus } from "./api";
+import { api, ApiError, authenticationRequired, BatteryData, BatteryRecovery, BatterySavings, Config, DailyPeaks, Device, EVRecovery, ExportHistory, ExportReport, History, RecoveryStatus, session, Snapshot, StorageStatus, Summary, TariffStatus } from "./api";
 import { DemandChart } from "./charts";
 import { DailyPage, dayLink } from "./daily";
 import "./styles.css";
@@ -14,6 +14,7 @@ let config: Config;
 let stream: EventSource | undefined;
 let chart: DemandChart | undefined;
 let pending: AbortController | undefined;
+let exportPending: AbortController | undefined;
 let lastRefresh = 0;
 let lastVersion = -1;
 let selectedMinutes = 1440;
@@ -276,6 +277,7 @@ function showError(error: unknown): void {
 function clearMessage(): void { text("message", ""); }
 function cleanup(): void {
   generation++;
+  exportPending?.abort(); exportPending = undefined;
   recoveryRange = undefined; recoveryBusy = false; recoveryPending = false;
   recoveryHealth = undefined; recoveryConnected = false; recoveryRequestError = "";
   batteryRecovery = null; batteryRecoveryBusy = false; batteryStatusReady = false;
@@ -698,6 +700,7 @@ function fillAutoRefresh(): void {
 async function refresh(automatic = false, attempt = 0): Promise<void> {
   if (dailyVisible) return;
   if (automatic && pending && attempt === 0) return;
+  exportPending?.abort(); exportPending = undefined;
   analysisDirty = false;
   recoveryRange = undefined; fillRecovery();
   if (!automatic) {
@@ -705,7 +708,7 @@ async function refresh(automatic = false, attempt = 0): Promise<void> {
     text("pricing-note", "");
     element("thresholds").replaceChildren(); element("days").replaceChildren(); chart?.clear();
     showCharging(); text("off-peak-status", "");
-  }
+  } else chart?.setExport();
   const selected = element<HTMLSelectElement>("history-device").value;
   if (!selected) { text("analysis-status", "Configure a meter to begin collecting history."); return; }
   pending?.abort();
@@ -837,6 +840,7 @@ async function refresh(automatic = false, attempt = 0): Promise<void> {
         : "EV charging line unavailable for this meter/window. Configure Home Assistant for the active meter and select retained EV history.");
     showCharging(tariff);
     chart?.update(history, rates, tariff?.charging, tariff?.unresolved);
+    void loadGraphExport(history, selected);
     overviewLoaded = true;
     lastRefresh = Date.now();
   } catch (error) {
@@ -847,6 +851,35 @@ async function refresh(automatic = false, attempt = 0): Promise<void> {
   } finally {
     if (pending === controller) { pending = undefined; pendingAutomatic = false; }
   }
+}
+async function loadGraphExport(history: History, device: string): Promise<void> {
+      const current = generation, revision = config.revision;
+      if (device !== config.active_device_id) {
+        text("export-chart-status", "Export history is available only for the active meter.");
+        return;
+      }
+      if (Date.parse(history.to) - Date.parse(history.from) > 31 * 86400000) {
+        text("export-chart-status", "Export history is available for windows up to 31 days.");
+        return;
+      }
+      const controller = new AbortController();
+      exportPending = controller;
+      text("export-chart-status", "Loading supplier export readings...");
+      try {
+        const query = new URLSearchParams({ from: history.from, to: history.to, device_id: device });
+        const data = await api<ExportHistory>(`/api/export/history?${query}`, undefined, controller.signal);
+        if (controller.signal.aborted || current !== generation || revision !== config.revision) return;
+        chart?.setExport(data);
+        text("export-chart-status", data.slots.length
+          ? "Grid export is supplier-reported energy per half-hour, on a separate kWh scale. Missing slots are gaps; readings may be delayed."
+          : "No supplier export readings are available for this window.");
+      } catch (error) {
+        if (controller.signal.aborted || current !== generation) return;
+        text("export-chart-status", `Export history unavailable: ${error instanceof Error ? error.message : "Request failed"}`);
+        if (error instanceof ApiError && error.status === 401) showError(error);
+      } finally {
+        if (exportPending === controller) exportPending = undefined;
+      }
 }
 function connect(): void {
   stream?.close();
@@ -1149,6 +1182,7 @@ async function renderDashboard(): Promise<void> {
     <div class="chart-indicators" aria-label="Visible chart indicators"><span id="off-peak-key" class="off-peak-key" hidden>Household off-peak slot</span><span id="bonus-key" class="bonus-key" hidden>Estimated EV bonus slot</span><span id="charging-key" class="charging-key" hidden>Observed EV charging</span><span id="unresolved-key" class="unresolved-key" hidden>Unresolved rate</span><span id="threshold-key" class="threshold-key" hidden>6 kW threshold</span></div>
     <p id="off-peak-status" class="note"></p>
     <p id="ev-chart-status" class="note"></p>
+    <p id="export-chart-status" class="note" role="status"></p>
     <details id="charging-details" hidden><summary>EV charging and bonus-rate periods</summary><p id="charging-details-note" class="note"></p><div class="table-scroll"><table><thead><tr><th scope="col">Evidence / rate</th><th scope="col">From</th><th scope="col">To</th><th scope="col">Household rate including VAT</th></tr></thead><tbody id="charging-periods"></tbody></table></div></details>
     <p class="note">Gaps are unknown, not zero. Incomplete bucket means are not drawn. Chart timestamps use your browser timezone. Peaks are sampled; short surges may be missed.</p>
     </section><section id="inverters" class="inverters-band"><div class="section-heading"><div><p class="eyebrow">04 / REFERENCE COMPARISON</p><h2>Explore inverter sizing</h2></div><span id="inverter-window" class="local-badge">SELECTED WINDOW</span></div>
