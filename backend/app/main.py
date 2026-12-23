@@ -382,6 +382,34 @@ def create_app(
             raise Problem(409, "config_conflict", "Settings changed while loading export data")
         return result
 
+    @app.get("/api/export/history")
+    async def export_history(
+        session: SessionDep,
+        start: Annotated[str, Query(alias="from")],
+        to: str,
+        device_id: str,
+    ) -> dict[str, Any]:
+        try:
+            left, right = bounds(start, to)
+            if right - left > 31 * DAY_US:
+                raise ValueError("Export history is limited to 31 days")
+        except (ValueError, OverflowError) as exc:
+            raise Problem(422, "invalid_export_range", str(exc)) from exc
+        config = await store.config()
+        if not config["active_device_id"] or device_id != config["active_device_id"]:
+            raise Problem(
+                422, "export_meter_mismatch", "Export is available for the active meter only"
+            )
+        try:
+            slots = await export_report.history(config, left, right)
+        except KrakenError as exc:
+            raise Problem(
+                503, exc.code, f"Export data unavailable: {exc.code.replace('_', ' ')}"
+            ) from exc
+        if (await store.config())["revision"] != config["revision"]:
+            raise Problem(409, "config_conflict", "Settings changed while loading export data")
+        return {"from": iso(left), "to": iso(right), "slots": slots}
+
     @app.get("/api/diagnostics")
     async def diagnostics_history(
         session: SessionDep,

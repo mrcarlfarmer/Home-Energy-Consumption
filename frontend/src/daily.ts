@@ -1,4 +1,4 @@
-import { api, ApiError, BatteryData, Config, DayAnalysis, DayEvent, PricingEstimate, RecoveryStatus, Snapshot, Summary } from "./api";
+import { api, ApiError, BatteryData, Config, DayAnalysis, DayEvent, ExportHistory, PricingEstimate, RecoveryStatus, Snapshot, Summary } from "./api";
 import { DemandChart } from "./charts";
 
 type View = "demand" | "ev" | "coverage";
@@ -26,6 +26,8 @@ export class DailyPage {
   private pending?: AbortController;
   private data?: DayAnalysis;
   private battery?: BatteryData;
+  private exported?: ExportHistory;
+  private exportRevision?: number;
   private key = "";
   private date = "";
   private view: View = "demand";
@@ -73,9 +75,10 @@ export class DailyPage {
     const controller = new AbortController();
     this.pending = controller;
     if (this.battery?.config_revision !== config.revision) this.battery = undefined;
+    if (reload || this.key !== key || this.exportRevision !== config.revision) this.exported = undefined;
     if (!reload && key === this.key && this.data) {
       this.render();
-      await this.loadBattery(this.data, config, controller);
+      await Promise.all([this.loadBattery(this.data, config, controller), this.loadExport(this.data, config, controller)]);
       if (this.pending === controller) this.pending = undefined;
       return;
     }
@@ -92,7 +95,7 @@ export class DailyPage {
       if (controller.signal.aborted || !this.active) return;
       this.data = data; this.key = key; this.timezone = data.timezone;
       this.render();
-      await this.loadBattery(data, config, controller);
+      await Promise.all([this.loadBattery(data, config, controller), this.loadExport(data, config, controller)]);
     } catch (error) {
       if (controller.signal.aborted || !this.active) return;
       this.target.innerHTML = `${this.header()}<section class="day-panel"><h2>Daily analysis unavailable</h2><p id="day-error" role="alert"></p><button id="day-retry">Retry this day</button></section>`;
@@ -101,6 +104,38 @@ export class DailyPage {
       this.bind();
       this.onError(error);
     } finally { if (this.pending === controller) this.pending = undefined; }
+  }
+
+  private async loadExport(day: DayAnalysis, config: Config, controller: AbortController): Promise<void> {
+    if (!this.chart) return;
+    const note = this.target.querySelector("#day-export-status");
+    if (this.device !== config.active_device_id) {
+      if (note) note.textContent = "Export history is available only for the active meter.";
+      return;
+    }
+    if (this.exported) {
+      this.chart.setExport(this.exported);
+      if (note) note.textContent = this.exportNote(this.exported);
+      return;
+    }
+    const query = new URLSearchParams({ from: day.history.from, to: day.history.to, device_id: this.device });
+    try {
+      const data = await api<ExportHistory>(`/api/export/history?${query}`, undefined, controller.signal);
+      if (controller.signal.aborted || config.revision !== this.configuration().revision) return;
+      this.exported = data;
+      this.exportRevision = config.revision;
+      this.chart?.setExport(data);
+      if (note) note.textContent = this.exportNote(data);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (note) note.textContent = `Export history unavailable: ${error instanceof Error ? error.message : "Request failed"}`;
+      if (error instanceof ApiError && error.status === 401) this.onError(error);
+    }
+  }
+  private exportNote(data: ExportHistory): string {
+    return data.slots.length
+      ? "Grid export is supplier-reported energy per half-hour, on a separate kWh scale. Missing slots are gaps; readings may be delayed."
+      : "No supplier export readings are available for this window.";
   }
 
   private async loadBattery(day: DayAnalysis, config: Config, controller: AbortController): Promise<void> {
@@ -190,6 +225,7 @@ export class DailyPage {
       });
       if (this.configuration().foxess_enabled && this.battery?.enabled
         && this.battery.config_revision === this.configuration().revision) this.chart.setBattery(this.battery);
+      if (this.exported) this.chart.setExport(this.exported);
       this.chart.update(data.history, data.tariff.rates, data.charging, data.tariff.unresolved, {
         timezone: data.timezone, grid: data.grid_history,
         gaps: data.meter_gaps,
@@ -201,6 +237,7 @@ export class DailyPage {
   private graph(): string {
     return `<section class="day-panel"><div class="section-heading"><div><h2>Demand, charging &amp; household rates</h2><p class="note">${escape(this.timezone)} &middot; chart buckets: ${this.data!.history.interval_seconds / 60} min</p></div><div class="day-chart-controls"><button class="secondary" id="day-full">Full day</button><button class="secondary" id="day-peak" ${this.summary().sampled_peak_at ? "" : "disabled"}>Peak window</button></div></div>
       <div id="day-chart" aria-label="Calendar day demand chart"></div>
+      <p id="day-export-status" class="note" role="status">${this.exported ? this.exportNote(this.exported) : "Loading supplier export readings..."}</p>
       ${this.configuration().foxess_enabled ? `<p id="day-battery-status" class="note" role="status">${this.batteryNote()}</p>` : ""}
       <div class="chart-indicators"><span class="off-peak-key">Scheduled off-peak</span><span class="bonus-key">Estimated EV bonus slot</span><span class="charging-key">Recorded EV charging</span><span class="unresolved-key">Unresolved rate</span><span class="day-gap-key">Missing meter data</span>${this.data!.exclude_ev ? '<span class="day-transition-key">Transition uncertainty</span>' : ""}<span id="day-threshold-key" class="threshold-key" hidden>6 kW threshold</span></div>
       <p class="note">Zero EV power is hidden. Gaps are unknown, not zero; incomplete bucket means are not drawn. ${this.data!.exclude_ev ? "The dashed grid peak reference uses the same buckets but can have different supported periods." : "Peaks are sampled grid import, not continuous household load."}</p></section>`;

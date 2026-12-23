@@ -33,6 +33,9 @@ outgoing tariff. Readings may arrive after the export occurs; missing half-hours
 are shown in the coverage count rather than assumed to be zero. Values use
 published outgoing rates and are estimates, not confirmed payments. The report
 is fetched on demand, not stored locally, and is separate from inverter power.
+The demand and daily charts overlay available supplier half-hours on a separate
+kWh-per-half-hour scale. Missing slots remain gaps, not zero; windows longer than
+31 days and archived meters other than the active meter do not show the overlay.
 
 ## FoxESS battery samples
 

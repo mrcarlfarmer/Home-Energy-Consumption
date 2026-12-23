@@ -4,6 +4,10 @@ export interface ExportReport {
   energy_kwh: number | null; value_gbp: number | null; pricing_error: boolean;
   slots: { from: string; to: string; energy_kwh: number; rate_pence_per_kwh: number | null; value_gbp: number | null }[];
 }
+export interface ExportHistory {
+  from: string; to: string;
+  slots: { from: string; to: string; energy_kwh: number }[];
+}
 export interface Config {
   revision: number; account_number: string | null; active_device_id: string | null;
   has_api_key: boolean; polling_enabled: boolean; poll_interval_seconds: number;
