@@ -23,11 +23,20 @@ Dashboard sessions survive routine application/container restarts and expire 12 
 | Endpoint | Contract |
 |---|---|
 | `GET /api/config` | Redacted configuration, revision, `has_api_key`, device labels and fixed thresholds |
+| `GET /api/export/today` | Supplier-reported export half-hours for today, or an optional `date=YYYY-MM-DD`, in the configured timezone, with estimated outgoing value |
 | `POST /api/config` | Partial update with mandatory `expected_revision`; returns new redacted configuration |
 | `POST /api/config/test` | Optional draft key/account/device; absent fields use saved settings, no configuration/readings are saved |
 | `POST /api/home-assistant/test` | Optional draft `home_assistant_url`, `home_assistant_token`, `home_assistant_entity`; checks current power and recent history without saving |
 
 Writable settings: `api_key`, `account_number`, `active_device_id`, `polling_enabled`, `poll_interval_seconds` (30-3,600), `display_timezone` (IANA), `tariff_pricing_enabled` (default false). Omitted key preserves it, nonempty string replaces it, null clears it only with polling and tariff pricing disabled. Optimistic revision conflicts return 409. Saving syntactically valid settings does not silently initiate a connectivity test.
+
+The export report queries Octopus on demand using the saved account and API key.
+It requires one unambiguous export meter and a single-register outgoing tariff.
+Only completed supplier-reported half-hours are counted; missing or delayed
+readings are not zero. The coverage counts identify incomplete days. The value
+uses published outgoing rates and is an estimate, not a confirmed payment;
+unpriced exported slots make the total value unavailable. Results are not
+stored locally and are independent of sampled inverter export power.
 
 The configured polling interval defaults to 300 seconds. Upstream throttling can
 temporarily increase the effective interval shared by live and recovery requests;

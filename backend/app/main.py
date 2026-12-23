@@ -46,6 +46,7 @@ from app.db.store import Conflict, Store, one
 from app.diagnostics import Diagnostics
 from app.ev_collector import EVCollector
 from app.ev_recovery import EVRecovery
+from app.export import ExportReport
 from app.foxess import FoxESS
 from app.home_assistant import HomeAssistant, HomeAssistantError
 from app.kraken import Kraken, KrakenError
@@ -174,6 +175,7 @@ def create_app(
     ev_collector = EVCollector(store, home_assistant, poller.publish)
     ev_recovery = EVRecovery(store, home_assistant)
     tariff_pricing = TariffPricing(store, kraken, poller.publish)
+    export_report = ExportReport(kraken)
     foxess = FoxESS()
     battery_collector = BatteryCollector(store, foxess)
     battery_recovery = BatteryRecovery(store, foxess)
@@ -364,6 +366,21 @@ def create_app(
     @app.get("/api/config", response_model=PublicConfig)
     async def configuration(session: SessionDep) -> dict[str, Any]:
         return await store.public_config()
+
+    @app.get("/api/export/today")
+    async def export_today(session: SessionDep, date: str | None = None) -> dict[str, Any]:
+        config = await store.config()
+        try:
+            result = await export_report.today(config, date)
+        except KrakenError as exc:
+            raise Problem(
+                422 if exc.code == "export_invalid_date" else 503,
+                exc.code,
+                f"Export data unavailable: {exc.code.replace('_', ' ')}",
+            ) from exc
+        if (await store.config())["revision"] != config["revision"]:
+            raise Problem(409, "config_conflict", "Settings changed while loading export data")
+        return result
 
     @app.get("/api/diagnostics")
     async def diagnostics_history(

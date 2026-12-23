@@ -1,4 +1,4 @@
-import { api, ApiError, authenticationRequired, BatteryData, BatteryRecovery, BatterySavings, Config, DailyPeaks, Device, EVRecovery, History, RecoveryStatus, session, Snapshot, StorageStatus, Summary, TariffStatus } from "./api";
+import { api, ApiError, authenticationRequired, BatteryData, BatteryRecovery, BatterySavings, Config, DailyPeaks, Device, EVRecovery, ExportReport, History, RecoveryStatus, session, Snapshot, StorageStatus, Summary, TariffStatus } from "./api";
 import { DemandChart } from "./charts";
 import { DailyPage, dayLink } from "./daily";
 import "./styles.css";
@@ -30,6 +30,7 @@ let batteryStatusReady = false;
 let batteryRequestError = "";
 let batteryRequestId = 0;
 let batterySavingsRequestId = 0;
+let exportRequestId = 0;
 let batterySavingsFormDirty = false;
 let batteryPollTimer: number | undefined;
 let evRecovery: EVRecovery | null = null;
@@ -167,6 +168,43 @@ function number(value: number | null, digits = 2): string {
 }
 function money(value: number | null): string {
   return value === null ? "Unavailable" : new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" }).format(value);
+}
+function exportMoney(value: number | null): string {
+  return value === null ? "Unavailable" : new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(value);
+}
+async function loadExport(): Promise<void> {
+  const current = generation;
+  const request = ++exportRequestId;
+  const button = element<HTMLButtonElement>("export-refresh");
+  button.disabled = true;
+  text("export-status", "Loading supplier readings...");
+  text("export-energy", "Unavailable");
+  text("export-value", "Unavailable");
+  element("export-slots").replaceChildren();
+  try {
+    const date = element<HTMLInputElement>("export-date").value;
+    const report = await api<ExportReport>(`/api/export/today${date ? `?date=${encodeURIComponent(date)}` : ""}`);
+    if (current !== generation || request !== exportRequestId) return;
+    element<HTMLInputElement>("export-date").value = report.date;
+    text("export-energy", report.available_slots ? `${number(report.energy_kwh, 3)} kWh` : "Unavailable");
+    text("export-value", exportMoney(report.value_gbp));
+    text("export-status", `${report.date} (${report.timezone}): ${report.available_slots} of ${report.expected_slots} completed half-hours reported. Totals cover reported slots only.${report.pricing_error ? " Export rates are unavailable." : ""}`);
+    const table = element<HTMLTableSectionElement>("export-slots");
+    const time = new Intl.DateTimeFormat(undefined, { timeZone: report.timezone, hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+    for (const slot of report.slots) {
+      const row = table.insertRow();
+      for (const cell of [
+        `${time.format(new Date(slot.from))} - ${time.format(new Date(slot.to))}`,
+        `${number(slot.energy_kwh, 3)} kWh`,
+        slot.rate_pence_per_kwh === null ? "Unavailable" : `${number(slot.rate_pence_per_kwh, 5)} p/kWh`,
+        exportMoney(slot.value_gbp),
+      ]) row.insertCell().textContent = cell;
+    }
+  } catch (error) {
+    if (current === generation && request === exportRequestId) text("export-status", `Export data unavailable: ${error instanceof Error ? error.message : "Request failed"}`);
+  } finally {
+    if (current === generation && request === exportRequestId) button.disabled = false;
+  }
 }
 function showCharging(status?: TariffStatus): void {
   const body = element<HTMLTableSectionElement>("charging-periods");
@@ -1063,6 +1101,14 @@ async function renderDashboard(): Promise<void> {
     <details><summary>Battery samples in selected window</summary><div class="table-scroll"><table><thead><tr><th scope="col">Time</th><th scope="col">State of charge</th><th scope="col">Charge power</th><th scope="col">Discharge power</th><th scope="col">Inverter export power</th><th scope="col">Inverter import power</th></tr></thead><tbody id="battery-readings"></tbody></table></div></details></section>
     </div>
     </div>
+    <section class="collection-panel" aria-labelledby="export-title">
+      <div class="section-kicker"><h2 id="export-title">Grid export</h2><button id="export-refresh" class="secondary" type="button">Refresh</button></div>
+      <label>Export date<input id="export-date" type="date"></label>
+      <p>Reported export: <strong id="export-energy">Unavailable</strong><br>Estimated export value: <strong id="export-value">Unavailable</strong></p>
+      <p id="export-status" class="note" role="status">Loading supplier readings...</p>
+      <div class="table-scroll"><table><thead><tr><th scope="col">Half-hour</th><th scope="col">Exported</th><th scope="col">Export rate</th><th scope="col">Estimated value</th></tr></thead><tbody id="export-slots"></tbody></table></div>
+      <p class="note">Supplier half-hour readings can arrive later. Values use published export rates and are estimates, not confirmed payments. Missing readings are not zero.</p>
+    </section>
     <div class="status-band">
     <section id="ev-status" class="ev-status ev-panel" aria-labelledby="ev-status-title" hidden>
       <div class="ev-observed"><div class="section-kicker"><h2 id="ev-status-title">EV charger</h2><span class="ev-kicker-tag">02 / Observed</span></div><div class="ev-badges" role="status"><span id="ev-plug"></span><span id="ev-charging"></span></div></div>
@@ -1155,9 +1201,12 @@ async function renderDashboard(): Promise<void> {
   fillSettings(); setRange(1440); fillAutoRefresh();
   bindThemeToggle();
   void loadTariff();
+  void loadExport();
   void loadBatterySavings();
   element<HTMLFormElement>("battery-savings-form").oninput = () => { batterySavingsFormDirty = true; };
   element("battery-refresh").onclick = () => { void loadBattery(); };
+  element("export-refresh").onclick = () => { void loadExport(); };
+  element("export-date").onchange = () => { void loadExport(); };
   dailyPage = new DailyPage(element("daily-page"), () => config, showError);
   element("diagnostics-refresh").onclick = () => { void loadDiagnostics(); };
   element("diagnostics-older").onclick = () => { void loadDiagnostics(true); };

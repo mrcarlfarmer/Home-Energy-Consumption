@@ -12,6 +12,7 @@ A private Octopus Home Mini electricity dashboard for an x86-64 host running Lin
 - Optional Intelligent Octopus Go bonus half-hours inferred from Ohme history under an explicit Prioritise Savings assumption.
 - Optional Ohme power history from Home Assistant, with a separate EV-excluded analysis view and joint-data coverage.
 - Optional read-only FoxESS Cloud battery samples and tariff-based savings, ROI and payback estimates.
+- Supplier-reported half-hour grid exports and estimated outgoing tariff value by day.
 - Live Ohme plug and charging status, with current and upcoming charging windows when Ohme supplies a plan.
 - Settings for API-key replacement, account/meter discovery, connectivity testing and polling control; password-protected by default, with explicit password-free LAN access available.
 - Always-on collection, restart-safe gap recovery, bounded storage, 30-day raw / 396-day five-minute / ten-year daily history, and gap/coverage reporting with local-calendar/DST handling.
@@ -22,6 +23,16 @@ covering the selected range. Without one, or without sufficient retained detail,
 the comparison is unavailable rather than assuming a schedule.
 
 **Measurement limitations:** this is sampled grid import, not necessarily total household demand when solar/batteries supply power. Missing telemetry is unknown, not zero. Results are estimates, not billing reconciliation, an inverter installation design or a G98/G99 compliance decision.
+
+## Grid export
+
+The overview fetches Octopus's supplier-reported export half-hours for today.
+Select another date to retrieve earlier readings. The report requires a saved
+Octopus account and API key, one unambiguous export meter and a single-register
+outgoing tariff. Readings may arrive after the export occurs; missing half-hours
+are shown in the coverage count rather than assumed to be zero. Values use
+published outgoing rates and are estimates, not confirmed payments. The report
+is fetched on demand, not stored locally, and is separate from inverter power.
 
 ## FoxESS battery samples
 
