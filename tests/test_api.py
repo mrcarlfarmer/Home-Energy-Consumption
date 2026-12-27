@@ -7,6 +7,7 @@ import pytest
 from app.export import ExportReport
 from app.kraken import Kraken
 from app.main import create_app
+from app.models import tariff_source, timestamp_us
 from app.settings import Settings
 from app.streaming import Hub
 
@@ -59,6 +60,28 @@ async def test_export_history_checks_range_and_meter(
         assert (
             await client.get("/api/export/history", params={**params, "to": "2026-02-02T00:00:00Z"})
         ).status_code == 422
+        start = timestamp_us(params["from"])
+        source = tariff_source("A-TEST", device)
+        async with app.state.store.write() as conn:
+            await conn.execute(
+                "INSERT INTO battery_savings(singleton,serial,source,start_us,cursor_us,"
+                "investment_pence,opening_pence) VALUES(1,?,?,?,?,?,?)",
+                ("battery", source, start, start, 10000, 0),
+            )
+            await conn.execute(
+                "INSERT INTO export_tracking(singleton,source,start_us,cursor_us,revisit_us,meter) "
+                "VALUES(1,?,?,?,?,?)",
+                (source, start, start, start, "export-meter"),
+            )
+            await conn.executemany(
+                "INSERT INTO export_intervals VALUES(?,?,?,?,?)",
+                [
+                    (source, "export-meter", start, "0", "10"),
+                    (source, "export-meter", start + 3_600_000_000, "0.5", "20"),
+                ],
+            )
+        response = await client.get("/api/export/history", params=params)
+        assert [row["energy_kwh"] for row in response.json()["slots"]] == [0, 0.5]
 
 
 async def test_login_config_redaction_csrf_and_bounds(tmp_path: Path) -> None:

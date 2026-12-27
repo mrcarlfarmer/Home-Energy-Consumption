@@ -174,22 +174,33 @@ is present, EV history is missing or uncertain, or export measurements are
 missing. EV transition guard intervals are also excluded. The known fraction of
 eligible household discharge is valued at the contemporaneous import rate,
 less its allocated cost. Charging costs for energy still in the battery do not
-reduce savings yet. No export payments, maintenance, financing or degradation
-are included. Negative prices remain negative.
+reduce savings yet. If explicitly enabled on the assumption that all grid
+export comes from the battery, supplier-reported export is valued at the
+matching outgoing rate and known inventory cost is allocated to sampled exported
+discharge. Supplier energy and sampled battery power are different measurements,
+so allocation is approximate. Archived data from earlier versions did not retain
+export charging costs and remains marked incomplete. Negative prices remain
+negative; maintenance, financing and degradation are not included.
 
 Known savings are opening savings plus attributed avoided cost less attributed
-charge cost. ROI is `(known savings - investment) / investment * 100`; remaining
+charge cost, plus priced export proceeds less known export charging costs when
+enabled. Missing supplier intervals or prices are not assumed to be zero.
+Opening savings must not overlap the tracking period. ROI is
+`(known savings - investment) / investment * 100`; remaining
 payback is investment less known savings, bounded below by zero. Sample coverage
 is supported time divided by elapsed time; evidence coverage is the fraction
 of supported time with tariff, non-charging EV and export evidence. Unknown
 inventory and excluded intervals can make savings incomplete, not necessarily
-a lower bound. No monetary figure is shown without evidence-covered intervals.
+a lower bound. No monetary figure is shown without evidence-covered intervals
+or priced supplier export.
 The archived inventory and totals survive raw sample expiry but cannot be
 revised using later corrections.
 
 A positive tracked average, excluding opening savings, is projected after at
 least seven elapsed days if 80% or more of all elapsed tracking time has both
-battery samples and usable tariff, EV and export evidence. Incomplete energy
+battery samples and usable tariff, EV and export evidence. When export is
+included, at least 80% of completed supplier half-hours must also have known
+values. Incomplete energy
 attribution is flagged but does not by itself block the forecast. The forecast
 divides tracked savings by elapsed tracking time, including gaps, without
 assuming any savings in missing periods.

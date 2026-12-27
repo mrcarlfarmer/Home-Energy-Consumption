@@ -47,6 +47,7 @@ from app.diagnostics import Diagnostics
 from app.ev_collector import EVCollector
 from app.ev_recovery import EVRecovery
 from app.export import ExportReport
+from app.export_collector import ExportCollector
 from app.foxess import FoxESS
 from app.home_assistant import HomeAssistant, HomeAssistantError
 from app.kraken import Kraken, KrakenError
@@ -176,6 +177,7 @@ def create_app(
     ev_recovery = EVRecovery(store, home_assistant)
     tariff_pricing = TariffPricing(store, kraken, poller.publish)
     export_report = ExportReport(kraken)
+    export_collector = ExportCollector(store, export_report)
     foxess = FoxESS()
     battery_collector = BatteryCollector(store, foxess)
     battery_recovery = BatteryRecovery(store, foxess)
@@ -242,6 +244,7 @@ def create_app(
                         asyncio.create_task(tariff_pricing.run()),
                         asyncio.create_task(battery_collector.run()),
                         asyncio.create_task(battery_recovery.run()),
+                        asyncio.create_task(export_collector.run()),
                     ]
                 )
                 if settings.auth_required:
@@ -400,12 +403,37 @@ def create_app(
             raise Problem(
                 422, "export_meter_mismatch", "Export is available for the active meter only"
             )
-        try:
-            slots = await export_report.history(config, left, right)
-        except KrakenError as exc:
-            raise Problem(
-                503, exc.code, f"Export data unavailable: {exc.code.replace('_', ' ')}"
-            ) from exc
+        async with store.read() as conn:
+            async with conn.execute(
+                "SELECT e.source,e.meter FROM export_tracking e JOIN battery_savings b "
+                "ON e.source=b.source AND e.start_us=b.start_us WHERE e.singleton=1"
+            ) as cur:
+                tracked = await cur.fetchone()
+            if tracked is not None and tracked["source"] == tariff_source(
+                config["account_number"] or "", config["active_device_id"] or ""
+            ):
+                async with conn.execute(
+                    "SELECT start_us,energy_kwh FROM export_intervals WHERE source=? AND meter=? "
+                    "AND start_us<? AND start_us+?>? ORDER BY start_us",
+                    (tracked["source"], tracked["meter"], right, 1_800_000_000, left),
+                ) as cur:
+                    slots = [
+                        {
+                            "from": iso(row["start_us"]),
+                            "to": iso(row["start_us"] + 1_800_000_000),
+                            "energy_kwh": float(row["energy_kwh"]),
+                        }
+                        async for row in cur
+                    ]
+            else:
+                slots = None
+        if slots is None:
+            try:
+                slots = await export_report.history(config, left, right)
+            except KrakenError as exc:
+                raise Problem(
+                    503, exc.code, f"Export data unavailable: {exc.code.replace('_', ' ')}"
+                ) from exc
         if (await store.config())["revision"] != config["revision"]:
             raise Problem(409, "config_conflict", "Settings changed while loading export data")
         return {"from": iso(left), "to": iso(right), "slots": slots}
@@ -432,6 +460,7 @@ def create_app(
         await tariff_pricing.reconfigure()
         battery_collector.reconfigure()
         battery_recovery.reconfigure()
+        export_collector.reconfigure()
         return await store.public_config()
 
     @app.get("/api/home-assistant/recovery")
@@ -564,6 +593,7 @@ def create_app(
                 )
             if row is not None and data.reset:
                 await conn.execute("DELETE FROM battery_savings WHERE singleton=1")
+                await conn.execute("DELETE FROM export_tracking WHERE singleton=1")
                 row = None
             if row is not None:
                 if not battery_savings_matches(dict(row), config):
@@ -585,15 +615,16 @@ def create_app(
                         "or to switch from the old accounting method.",
                     )
                 await conn.execute(
-                    "UPDATE battery_savings SET investment_pence=?,opening_pence=? WHERE singleton=1",
-                    (investment, opening),
+                    "UPDATE battery_savings SET investment_pence=?,opening_pence=?,"
+                    "include_export=COALESCE(?,include_export) WHERE singleton=1",
+                    (investment, opening, data.include_export),
                 )
             else:
                 await conn.execute(
                     "INSERT INTO battery_savings"
                     "(singleton,serial,source,start_us,cursor_us,investment_pence,opening_pence,"
-                    "accounting_version,capacity_kwh,efficiency_pct) "
-                    "VALUES(1,?,?,?,?,?,?,2,?,?)",
+                    "accounting_version,capacity_kwh,efficiency_pct,export_cost_incomplete,include_export) "
+                    "VALUES(1,?,?,?,?,?,?,2,?,?,0,?)",
                     (
                         config["foxess_serial"],
                         tariff_source(config["account_number"], config["active_device_id"]),
@@ -603,8 +634,10 @@ def create_app(
                         opening,
                         str(data.capacity_kwh),
                         str(data.efficiency_pct),
+                        int(bool(data.include_export)),
                     ),
                 )
+        export_collector.reconfigure()
         return await battery_savings_status(store)
 
     @app.get("/api/battery/recovery")

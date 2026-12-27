@@ -57,15 +57,18 @@ export interface BatteryData {
 export type BatterySavings =
   | { configured: false }
   | { configured: true; available: false; warning: string; investment_gbp: number; opening_gbp: number; from: string;
-      start_date: string; capacity_kwh: number | null; efficiency_pct: number | null }
+      start_date: string; capacity_kwh: number | null; efficiency_pct: number | null; include_export: boolean }
   | { configured: true; available: boolean; from: string; to: string; investment_gbp: number;
       opening_gbp: number; charge_kwh: number; discharge_kwh: number;
       charge_cost_gbp: number | null; avoided_cost_gbp: number | null;
+      export_kwh: number | null; export_value_gbp: number | null; export_charge_cost_gbp: number;
+      export_available_slots: number; export_priced_slots: number; export_expected_slots: number;
+      export_incomplete: boolean; export_error: string | null; export_last_success: string | null;
       tracked_savings_gbp: number | null; total_savings_gbp: number | null; roi_pct: number | null;
       remaining_gbp: number | null; payback_days: number | null; breakeven_at: string | null;
       forecast_note: string | null;
       coverage_pct: number; price_coverage_pct: number; attribution_incomplete: boolean;
-      start_date: string; capacity_kwh: number; efficiency_pct: number };
+      start_date: string; capacity_kwh: number; efficiency_pct: number; include_export: boolean };
 export interface ChargerStatus {
   status: "unplugged" | "plugged_in" | "charging" | "paused" | "finished" | "pending_approval" | null;
   windows: { start: string; end: string }[] | null;

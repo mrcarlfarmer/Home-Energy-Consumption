@@ -10,6 +10,7 @@ from app.main import create_app
 from app.models import ConfigUpdate, TariffRate, iso, tariff_source
 from app.settings import Settings
 from app.storage import DAY_US
+from app.tariffs import HALF_HOUR_US
 from conftest import DEVICE
 from pydantic import SecretStr
 
@@ -55,7 +56,7 @@ async def setup_tracker(
         await conn.execute(
             "INSERT INTO battery_savings"
             "(singleton,serial,source,start_us,cursor_us,investment_pence,opening_pence,"
-            "accounting_version,capacity_kwh,efficiency_pct) VALUES(1,?,?,?,?,?,?,2,?,?)",
+            "accounting_version,capacity_kwh,efficiency_pct,include_export) VALUES(1,?,?,?,?,?,?,2,?,?,1)",
             (SERIAL, tariff_source("A-TEST", DEVICE), START, START, 10_000, 0, "20", efficiency),
         )
         await conn.executemany(
@@ -119,6 +120,16 @@ async def forecast_store(store: Store) -> Store:
             "UPDATE battery_savings SET avoided_gbp='18',charge_gbp='4',opening_pence=2000,"
             "inventory_json=?",
             (Inventory(uncertain=True).dump(),),
+        )
+        source = tariff_source("A-TEST", DEVICE)
+        await conn.execute(
+            "INSERT INTO export_tracking(singleton,source,start_us,cursor_us,revisit_us,meter) "
+            "VALUES(1,?,?,?,?,?)",
+            (source, START, START, START, "export-meter"),
+        )
+        await conn.executemany(
+            "INSERT INTO export_intervals VALUES(?,?,?,?,?)",
+            [(source, "export-meter", START + i * HALF_HOUR_US, "0", "0") for i in range(7 * 48)],
         )
     return store
 
@@ -334,10 +345,73 @@ async def test_unidentifiable_ev_or_export_does_not_create_savings(
     assert result["attribution_incomplete"]
 
 
-async def test_exported_discharge_is_not_credited(store: Store) -> None:
+async def test_exported_discharge_cost_is_allocated_and_supplier_value_is_credited(
+    store: Store,
+) -> None:
     await setup_tracker(store, export=36_000)
+    source = tariff_source("A-TEST", DEVICE)
+    async with store.write() as conn:
+        await conn.execute(
+            "INSERT INTO export_tracking(singleton,source,start_us,cursor_us,revisit_us,meter) "
+            "VALUES(1,?,?,?,?,?)",
+            (source, START, START, START, "export-meter"),
+        )
+        await conn.execute(
+            "INSERT INTO export_intervals VALUES(?,?,?,?,?)",
+            (source, "export-meter", START, "3", "20"),
+        )
     result = await status(store, START + 2 * STEP)
-    assert result["tracked_savings_gbp"] == pytest.approx(2.07)
+    assert result["export_charge_cost_gbp"] == pytest.approx(0.21)
+    assert result["tracked_savings_gbp"] == pytest.approx(1.86)
+    result = await status(store, START + HALF_HOUR_US)
+    assert result["export_kwh"] == 3
+    assert result["export_value_gbp"] == pytest.approx(0.6)
+    assert result["tracked_savings_gbp"] == pytest.approx(2.46)
+    assert result["export_incomplete"]
+    async with store.write() as conn:
+        await conn.execute("UPDATE battery_savings SET include_export=0")
+    excluded = await status(store, START + HALF_HOUR_US)
+    assert excluded["export_kwh"] == 3
+    assert excluded["tracked_savings_gbp"] == pytest.approx(2.07)
+    async with store.write() as conn:
+        await conn.execute("UPDATE battery_savings SET include_export=1")
+    await store.compact(at=START + store.policy.raw_days * DAY_US + 2 * STEP)
+    assert await status(store, START + HALF_HOUR_US) == result
+
+
+async def test_forecast_requires_export_coverage(forecast_store: Store) -> None:
+    async with forecast_store.write() as conn:
+        await conn.execute("DELETE FROM export_intervals")
+        await conn.execute(
+            "UPDATE battery_savings SET cursor_us=?,observed_us=?,priced_us=?",
+            (START + 7 * DAY_US, 7 * DAY_US, 7 * DAY_US),
+        )
+    result = await status(forecast_store, START + 7 * DAY_US)
+    assert result["payback_days"] is None
+    assert "priced supplier export" in result["forecast_note"]
+
+
+async def test_unpriced_and_negative_export_rates_remain_distinct(store: Store) -> None:
+    await setup_tracker(store)
+    source = tariff_source("A-TEST", DEVICE)
+    async with store.write() as conn:
+        await conn.execute(
+            "INSERT INTO export_tracking(singleton,source,start_us,cursor_us,revisit_us,meter) "
+            "VALUES(1,?,?,?,?,?)",
+            (source, START, START, START, "export-meter"),
+        )
+        await conn.executemany(
+            "INSERT INTO export_intervals VALUES(?,?,?,?,?)",
+            [
+                (source, "export-meter", START, "1", "-10"),
+                (source, "export-meter", START + HALF_HOUR_US, "2", None),
+            ],
+        )
+    result = await status(store, START + 2 * HALF_HOUR_US)
+    assert result["export_kwh"] == 3
+    assert result["export_value_gbp"] == pytest.approx(-0.1)
+    assert result["export_priced_slots"] == 1
+    assert result["export_incomplete"]
 
 
 async def test_gap_resets_known_inventory_and_is_not_reported_as_savings(store: Store) -> None:
@@ -402,6 +476,11 @@ async def test_settings_validate_and_require_restart(tmp_path: Path) -> None:
         result = await client.post("/api/battery/savings", json=payload)
         assert result.status_code == 200
         assert result.json()["start_date"] == "2024-11-26"
+        assert not result.json()["include_export"]
+        result = await client.post("/api/battery/savings", json={**payload, "include_export": True})
+        assert result.status_code == 200 and result.json()["include_export"]
+        result = await client.post("/api/battery/savings", json=payload)
+        assert result.status_code == 200 and result.json()["include_export"]
         assert (
             await client.post("/api/battery/savings", json={**payload, "efficiency_pct": 0})
         ).status_code == 422

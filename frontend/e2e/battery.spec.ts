@@ -35,6 +35,9 @@ test("battery savings settings and estimated payback", async ({ page }) => {
       configured: true, available: true, from: "2026-01-01T00:00:00Z", to: "2026-01-02T00:00:00Z",
       investment_gbp: 1000, opening_gbp: 100, charge_kwh: 10, discharge_kwh: 9,
       charge_cost_gbp: 1, avoided_cost_gbp: 4, tracked_savings_gbp: 3, total_savings_gbp: 103,
+      export_kwh: 12.345, export_value_gbp: 2.5, export_charge_cost_gbp: 1,
+      export_available_slots: 45, export_priced_slots: 44, export_expected_slots: 48,
+      export_incomplete: true, export_error: null, export_last_success: null, include_export: true,
       roi_pct: -89.7, remaining_gbp: 897, payback_days: 299, breakeven_at: "2026-10-28T00:00:00Z",
       coverage_pct: 97.3, price_coverage_pct: 90.6, attribution_incomplete: true,
       forecast_note: "Payback projects tracked savings per elapsed day without filling data gaps.",
@@ -48,11 +51,15 @@ test("battery savings settings and estimated payback", async ({ page }) => {
   await page.getByLabel("Battery installation date").fill("2026-01-01");
   await page.getByLabel("Usable battery capacity (kWh)").fill("20");
   await page.getByLabel("Round-trip efficiency (%)").fill("90");
+  await page.getByLabel("Include all grid export in battery ROI").check();
   await page.getByRole("button", { name: "Save battery savings" }).click();
   await expect(page.locator("#battery-savings-settings-status")).toContainText("Tracking starts");
-  expect(saved).toMatchObject({ investment_gbp: "1000", opening_gbp: "100" });
+  expect(saved).toMatchObject({ investment_gbp: "1000", opening_gbp: "100", include_export: true });
   await page.getByRole("link", { name: "Overview", exact: true }).click();
   await expect(page.locator("#battery-savings-total")).toHaveText("£103.00");
+  await expect(page.locator("#battery-savings-export-energy")).toHaveText("12.345 kWh");
+  await expect(page.locator("#battery-savings-export-value")).toHaveText("£2.50");
+  await expect(page.locator("#battery-savings-status")).toContainText("incomplete");
   await expect(page.locator("#battery-savings-roi")).toHaveText("-89.7%");
   await expect(page.locator("#battery-savings-countdown")).toHaveText("299 days");
   await expect(page.locator("#battery-savings-date")).toContainText("2026");
@@ -64,7 +71,7 @@ test("battery savings settings and estimated payback", async ({ page }) => {
   await expect(page.locator("#battery-savings-results")).toBeVisible();
   await expect(page.locator("#battery-savings-results")).toContainText("savings are incomplete");
   await expect(page.locator("#battery-savings-results")).toContainText("without filling data gaps");
-  await expect(details).toContainText("Estimates savings from peak-rate household battery use only.");
+  await expect(details).toContainText("supplier-reported export");
   await page.getByText("Battery savings details", { exact: true }).click();
   await expect(page.locator("#battery-savings-results")).toBeHidden();
 });

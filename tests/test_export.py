@@ -211,3 +211,61 @@ async def test_export_missing_readings_are_not_a_zero_total() -> None:
             )
     finally:
         await client.close()
+
+
+async def test_tracking_preserves_reported_zero_intervals() -> None:
+    start = timestamp_us(
+        datetime.combine(
+            datetime.now(ZoneInfo("UTC")).date(), time.min, ZoneInfo("UTC")
+        ).isoformat()
+    )
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        if "/accounts/" in request.url.path:
+            return httpx.Response(
+                200,
+                json={
+                    "properties": [
+                        {
+                            "electricity_meter_points": [
+                                {
+                                    "is_export": True,
+                                    "mpan": "1234567890123",
+                                    "meters": [{"serial_number": "TEST123"}],
+                                    "agreements": [],
+                                }
+                            ]
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "next": None,
+                "results": [
+                    {
+                        "interval_start": iso(start),
+                        "interval_end": iso(start + HALF_HOUR_US),
+                        "consumption": 0,
+                    }
+                ],
+            },
+        )
+
+    client = Kraken(httpx.AsyncClient(transport=httpx.MockTransport(upstream)))
+    try:
+        with patch("app.export.now_us", return_value=start + 2 * HALF_HOUR_US):
+            report = await ExportReport(client).today(
+                {
+                    "account_number": "A-TEST",
+                    "octopus_api_key": "test-key",
+                    "display_timezone": "UTC",
+                },
+                tracking=True,
+            )
+        assert report["meter"] == "1234567890123:TEST123"
+        assert report["slots"][0]["energy_kwh"] == 0
+        assert report["slots"][0]["rate_pence_per_kwh"] is None
+    finally:
+        await client.close()

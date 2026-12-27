@@ -137,7 +137,7 @@ class ExportReport:
             raise KrakenError("export_supplier_pagination_limit")
 
     async def today(
-        self, config: dict[str, Any], requested_date: str | None = None
+        self, config: dict[str, Any], requested_date: str | None = None, *, tracking: bool = False
     ) -> dict[str, Any]:
         account, key = config["account_number"], config["octopus_api_key"]
         if not account or not key:
@@ -221,7 +221,7 @@ class ExportReport:
             total_value = Decimal(0)
             unpriced = False
             for a, (b, energy) in sorted(slots.items()):
-                if not energy:
+                if not energy and not tracking:
                     continue
                 matches = [price for left, right, price in prices if left <= a and b <= right]
                 price = matches[0] if len(matches) == 1 else None
@@ -238,7 +238,7 @@ class ExportReport:
                         "value_gbp": float(energy * price / 100) if price is not None else None,
                     }
                 )
-            return {
+            report = {
                 "date": day.isoformat(),
                 "timezone": zone.key,
                 "available_slots": len(slots),
@@ -254,3 +254,6 @@ class ExportReport:
                 "pricing_error": pricing_error,
                 "slots": result,
             }
+            if tracking:
+                report["meter"] = f"{mpan}:{serial}"
+            return report

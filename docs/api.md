@@ -36,10 +36,13 @@ It requires one unambiguous export meter and a single-register outgoing tariff.
 Only completed supplier-reported half-hours are counted; missing or delayed
 readings are not zero. The coverage counts identify incomplete days. The value
 uses published outgoing rates and is an estimate, not a confirmed payment;
-unpriced exported slots make the total value unavailable. Results are not
-stored locally and are independent of sampled inverter export power.
+unpriced exported slots make the daily total value unavailable. The daily
+report is fetched on demand and is independent of sampled inverter export power.
+When battery savings tracking is configured, export history is collected
+separately and persisted; the graph history endpoint uses the stored intervals.
 Export history includes reported zero-energy slots, excludes incomplete slots,
-and does not fill missing half-hours. It is fetched on demand without rates.
+and does not fill missing half-hours. Without a configured tracker it is fetched
+on demand without rates.
 
 The configured polling interval defaults to 300 seconds. Upstream throttling can
 temporarily increase the effective interval shared by live and recovery requests;
@@ -96,8 +99,11 @@ as stale.
 
 `POST /api/battery/savings` accepts `expected_revision`, `investment_gbp`,
 `opening_gbp`, `start_date` (ISO date at midnight Europe/London),
-`capacity_kwh` (usable discharge-equivalent capacity) and `efficiency_pct`
-(round-trip percentage). FoxESS collection, tariff pricing, an account and meter
+`capacity_kwh` (usable discharge-equivalent capacity), `efficiency_pct`
+(round-trip percentage) and optional `include_export`. Set `include_export`
+only when all grid export can be attributed to the battery; it defaults to
+false for existing and new trackers. Omitting it preserves the saved choice.
+FoxESS collection, tariff pricing, an account and meter
 must be enabled/saved. Changing the date, capacity or efficiency, or converting
 a legacy tracker, requires explicit `reset: true`, which discards the old archive.
 Only retained history can be recalculated. A changed battery or account/meter
@@ -109,8 +115,16 @@ investment, opening balance, start, available priced energy/costs, estimated
 known savings, net ROI, remaining amount, sample and price coverage, estimated
 countdown in days and UTC breakeven timestamp, and `attribution_incomplete`.
 `forecast_note` describes the forecast basis or why payback cannot be projected.
+Export fields include accumulated `export_kwh`, known `export_value_gbp`, known
+`export_charge_cost_gbp`, available/priced/expected slot counts, an incomplete
+flag, latest collection error and last successful collection time. Unknown export prices and charging costs
+are excluded rather than treated as known zero. When export is included, ROI
+and tracked savings include known export value less allocated export charging
+cost; figures are incomplete if evidence is missing.
 The forecast requires at least seven elapsed days and usable tariff, EV and
-export evidence for at least 80% of elapsed tracking time. `price_coverage_pct`
+export evidence for at least 80% of elapsed tracking time. When export is
+included, at least 80% of completed supplier intervals must also be priced.
+`price_coverage_pct`
 still reports evidence as a share of observed battery time. Values needing
 unavailable pricing or a positive savings rate are null. `available: false`
 with a warning indicates an identity mismatch; without a warning it indicates

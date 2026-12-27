@@ -259,6 +259,7 @@ class BatterySavingsUpdate(BaseModel):
     start_date: date
     capacity_kwh: Decimal = Field(gt=0, le=10_000, max_digits=9, decimal_places=3)
     efficiency_pct: Decimal = Field(gt=0, le=100, max_digits=5, decimal_places=2)
+    include_export: bool | None = None
     reset: bool = False
 
 
