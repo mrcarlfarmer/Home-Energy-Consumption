@@ -13,6 +13,7 @@ from app.db.store import one
 from app.home_assistant import ev_source
 from app.models import iso, now_us, tariff_source
 from app.storage import DAY_US
+from app.tariffs import HALF_HOUR_US
 
 if TYPE_CHECKING:
     from app.db.store import Store
@@ -70,6 +71,8 @@ class Totals:
     discharge_kwh: Decimal = Decimal(0)
     charge_gbp: Decimal = Decimal(0)
     avoided_gbp: Decimal = Decimal(0)
+    export_charge_gbp: Decimal = Decimal(0)
+    export_cost_incomplete: bool = False
 
     def add(self, other: "Totals") -> None:
         self.observed_us += other.observed_us
@@ -78,6 +81,8 @@ class Totals:
         self.discharge_kwh += other.discharge_kwh
         self.charge_gbp += other.charge_gbp
         self.avoided_gbp += other.avoided_gbp
+        self.export_charge_gbp += other.export_charge_gbp
+        self.export_cost_incomplete |= other.export_cost_incomplete
 
 
 def matches(tracker: dict[str, Any], config: dict[str, Any]) -> bool:
@@ -209,6 +214,7 @@ async def integrate_attributed(
             ):
                 inventory.reset(right["soc_pct"], capacity)
                 inventory.uncertain = True
+                totals.export_cost_incomplete = True
                 continue
             a = max(a, start)
             if not inventory.initialized:
@@ -217,6 +223,12 @@ async def integrate_attributed(
                 continue
             charge = Decimal(str(left["charge_w"]))
             discharge = Decimal(str(left["discharge_w"]))
+            if (
+                left["export_w"] is None
+                or right["export_w"] is None
+                or Decimal(str(left["export_w"])) > discharge
+            ):
+                totals.export_cost_incomplete = True
             duration = b - a
             totals.observed_us += duration
             totals.charge_kwh += charge * duration / KWH_DIVISOR
@@ -258,6 +270,15 @@ async def integrate_attributed(
                     inventory.unknown *= 1 - fraction
                     inventory.cost -= cost
                     export_known = left["export_w"] is not None and right["export_w"] is not None
+                    if export_known:
+                        exported = min(
+                            discharged, Decimal(str(left["export_w"])) * length / KWH_DIVISOR
+                        )
+                        totals.export_charge_gbp += cost * exported / discharged
+                        if exported > 0 and known < discharged:
+                            totals.export_cost_incomplete = True
+                    else:
+                        totals.export_cost_incomplete = True
                     eligible = (
                         rate_active
                         and rate is not None
@@ -268,9 +289,6 @@ async def integrate_attributed(
                         and export_known
                     )
                     if eligible and rate is not None:
-                        exported = min(
-                            discharged, Decimal(str(left["export_w"])) * length / KWH_DIVISOR
-                        )
                         household_fraction = (discharged - exported) / discharged
                         totals.charge_gbp += cost * household_fraction
                         totals.avoided_gbp += known * household_fraction * rate.pence_per_kwh / 100
@@ -317,6 +335,8 @@ def archived(tracker: dict[str, Any]) -> Totals:
         Decimal(tracker["discharge_kwh"]),
         Decimal(tracker["charge_gbp"]),
         Decimal(tracker["avoided_gbp"]),
+        Decimal(tracker["export_charge_gbp"]),
+        bool(tracker["export_cost_incomplete"]),
     )
 
 
@@ -342,7 +362,8 @@ async def archive_before(
             total.add(delta)
             await conn.execute(
                 "UPDATE battery_savings SET cursor_us=?,observed_us=?,priced_us=?,"
-                "charge_kwh=?,discharge_kwh=?,charge_gbp=?,avoided_gbp=?,inventory_json=? WHERE singleton=1",
+                "charge_kwh=?,discharge_kwh=?,charge_gbp=?,avoided_gbp=?,inventory_json=?,"
+                "export_charge_gbp=?,export_cost_incomplete=? WHERE singleton=1",
                 (
                     cursor,
                     total.observed_us,
@@ -352,6 +373,8 @@ async def archive_before(
                     str(total.charge_gbp),
                     str(total.avoided_gbp),
                     inventory.dump() if tracker["accounting_version"] == 2 else None,
+                    str(total.export_charge_gbp),
+                    int(total.export_cost_incomplete),
                 ),
             )
             tracker["cursor_us"] = cursor
@@ -403,6 +426,7 @@ async def status(store: "Store", at: int | None = None) -> dict[str, Any]:
             "opening_gbp": tracker["opening_pence"] / 100,
             "from": iso(tracker["start_us"]),
             "start_date": start_date,
+            "include_export": bool(tracker["include_export"]),
             "capacity_kwh": float(tracker["capacity_kwh"]) if tracker["capacity_kwh"] else None,
             "efficiency_pct": float(tracker["efficiency_pct"])
             if tracker["efficiency_pct"]
@@ -426,12 +450,50 @@ async def status(store: "Store", at: int | None = None) -> dict[str, Any]:
         inventory = Inventory.load(tracker["inventory_json"])
         live, _ = await integrate_attributed(store, conn, tracker, config, at, inventory)
         total.add(live)
+        async with conn.execute(
+            "SELECT * FROM export_tracking WHERE singleton=1 AND source=? AND start_us=?",
+            (tracker["source"], tracker["start_us"]),
+        ) as cur:
+            export_state = await cur.fetchone()
+        export_kwh = Decimal(0)
+        export_value = Decimal(0)
+        export_slots = export_priced_slots = 0
+        if export_state is not None and export_state["meter"]:
+            async with conn.execute(
+                "SELECT energy_kwh,rate_pence FROM export_intervals WHERE source=? AND meter=? "
+                "AND start_us>=? AND start_us+?<=?",
+                (tracker["source"], export_state["meter"], tracker["start_us"], HALF_HOUR_US, at),
+            ) as cur:
+                async for export_row in cur:
+                    energy = Decimal(export_row["energy_kwh"])
+                    export_slots += 1
+                    export_kwh += energy
+                    if export_row["rate_pence"] is not None:
+                        export_priced_slots += 1
+                        export_value += energy * Decimal(export_row["rate_pence"]) / 100
+                    elif energy == 0:
+                        export_priced_slots += 1
     elapsed = max(0, at - tracker["start_us"])
+    expected_export_slots = max(
+        0, (at // HALF_HOUR_US * HALF_HOUR_US - tracker["start_us"]) // HALF_HOUR_US
+    )
+    export_incomplete = (
+        export_state is None
+        or bool(export_state["error_code"])
+        or export_slots < expected_export_slots
+        or export_priced_slots < export_slots
+        or total.export_cost_incomplete
+        or total.observed_us < elapsed
+        or inventory.uncertain
+        or inventory.unknown > 0
+    )
     net = total.avoided_gbp - total.charge_gbp
+    if tracker["include_export"]:
+        net += export_value - total.export_charge_gbp
     opening = Decimal(tracker["opening_pence"]) / 100
     investment = Decimal(tracker["investment_pence"]) / 100
     savings = opening + net
-    available = total.priced_us > 0
+    available = total.priced_us > 0 or bool(tracker["include_export"] and export_priced_slots)
     remaining = max(Decimal(0), investment - savings)
     days: float | None = None
     date: str | None = None
@@ -443,6 +505,15 @@ async def status(store: "Store", at: int | None = None) -> dict[str, Any]:
             forecast_note = (
                 f"Payback needs usable tariff, EV and export evidence for at least "
                 f"{MIN_FORECAST_EVIDENCE_PCT}% of tracking time."
+            )
+        elif (
+            tracker["include_export"]
+            and expected_export_slots
+            and export_priced_slots * 100 < expected_export_slots * MIN_FORECAST_EVIDENCE_PCT
+        ):
+            forecast_note = (
+                f"Payback needs priced supplier export readings for at least "
+                f"{MIN_FORECAST_EVIDENCE_PCT}% of completed intervals."
             )
         elif remaining == 0:
             days = 0
@@ -467,8 +538,21 @@ async def status(store: "Store", at: int | None = None) -> dict[str, Any]:
         "opening_gbp": float(opening),
         "charge_kwh": float(total.charge_kwh),
         "discharge_kwh": float(total.discharge_kwh),
-        "charge_cost_gbp": float(total.charge_gbp) if available else None,
-        "avoided_cost_gbp": float(total.avoided_gbp) if available else None,
+        "charge_cost_gbp": float(total.charge_gbp) if total.priced_us else None,
+        "avoided_cost_gbp": float(total.avoided_gbp) if total.priced_us else None,
+        "export_kwh": float(export_kwh) if export_slots else None,
+        "export_value_gbp": float(export_value) if export_priced_slots else None,
+        "export_charge_cost_gbp": float(total.export_charge_gbp),
+        "export_available_slots": export_slots,
+        "export_priced_slots": export_priced_slots,
+        "export_expected_slots": expected_export_slots,
+        "export_incomplete": export_incomplete,
+        "export_error": export_state["error_code"] if export_state is not None else None,
+        "export_last_success": (
+            iso(export_state["last_success_us"])
+            if export_state is not None and export_state["last_success_us"]
+            else None
+        ),
         "tracked_savings_gbp": float(net) if available else None,
         "total_savings_gbp": float(savings) if available else None,
         "roi_pct": float((savings - investment) / investment * 100) if available else None,

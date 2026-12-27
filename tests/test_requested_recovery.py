@@ -33,6 +33,8 @@ async def test_upgrade_resumes_service_failure_and_preserves_other_settings(
     path = store.path
     await store.close()
     with sqlite3.connect(path) as conn:
+        conn.execute("DROP TABLE export_intervals")
+        conn.execute("DROP TABLE export_tracking")
         conn.execute("DROP TABLE battery_savings")
         conn.execute("DROP TABLE ev_recovery_state")
         conn.execute("DROP TABLE battery_recovery_state")
@@ -51,8 +53,13 @@ async def test_upgrade_resumes_service_failure_and_preserves_other_settings(
 async def test_polling_cadence_upgrade(store: Store, old_interval: int, new_interval: int) -> None:
     async with store.write() as conn:
         await conn.execute("UPDATE app_config SET poll_interval_seconds=?", (old_interval,))
-        await conn.execute("PRAGMA user_version=16")
     await store.close()
+    with sqlite3.connect(store.path) as conn:
+        conn.execute("DROP TABLE export_intervals")
+        conn.execute("DROP TABLE export_tracking")
+        for field in ("export_charge_gbp", "export_cost_incomplete", "include_export"):
+            conn.execute(f"ALTER TABLE battery_savings DROP COLUMN {field}")
+        conn.execute("PRAGMA user_version=16")
     await store.open()
     assert (await store.config())["poll_interval_seconds"] == new_interval
 

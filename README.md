@@ -31,11 +31,17 @@ Select another date to retrieve earlier readings. The report requires a saved
 Octopus account and API key, one unambiguous export meter and a single-register
 outgoing tariff. Readings may arrive after the export occurs; missing half-hours
 are shown in the coverage count rather than assumed to be zero. Values use
-published outgoing rates and are estimates, not confirmed payments. The report
-is fetched on demand, not stored locally, and is separate from inverter power.
-The demand and daily charts overlay available supplier half-hours on a separate
+published outgoing rates and are estimates, not confirmed payments. The daily
+report is fetched on demand and is separate from inverter power. When battery
+savings tracking is configured, a background collector also stores supplier
+export intervals from the tracking start date, backfills history and revisits
+older intervals for late readings and corrections. The demand and daily charts
+use these stored intervals when tracking is active and overlay them on a separate
 kWh-per-half-hour scale. Missing slots remain gaps, not zero; windows longer than
 31 days and archived meters other than the active meter do not show the overlay.
+If the supplier export meter changes, collection reports an error instead of
+combining meters. Restarting battery tracking selects the new meter but discards
+the previous battery savings archive. Collection also pauses when storage is full.
 
 ## FoxESS battery samples
 
@@ -69,12 +75,16 @@ The date starts at midnight in Europe/London. Optional opening savings represent
 only savings before that date. Restarting tracking replaces the previous archive;
 only retained or recoverable history can be recalculated.
 
-The estimate assumes grid-only charging and counts only battery energy used by
-the house at effective peak rates, less its allocated charging cost. It excludes
-export and conservatively omits intervals with EV charging or missing EV/export
-evidence. Unknown opening energy, gaps and missing prices can leave savings
-incomplete; they are not treated as zero-cost energy. Summaries and the remaining
-cost inventory persist after raw samples expire. See
+The estimate assumes grid-only charging and counts battery energy used by the
+house at effective peak rates, less its allocated charging cost. If there is no
+solar or other export source, enable **Include all grid export in battery ROI**
+to add supplier export value and subtract known allocated export charging costs.
+Existing installations leave this option off until enabled. Battery export
+costs already discarded by an older archive cannot be recovered; the resulting
+ROI is flagged incomplete. Household savings conservatively omit intervals with
+EV charging or missing EV/export evidence. Unknown opening energy, gaps and
+missing prices can leave savings incomplete; they are not treated as zero-cost
+energy. Summaries and the remaining cost inventory persist after raw samples expire. See
 [battery savings methodology](docs/analytics-methodology.md#battery-savings-and-payback).
 
 ## Run on a Linux host

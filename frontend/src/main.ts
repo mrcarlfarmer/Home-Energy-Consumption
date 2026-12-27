@@ -499,7 +499,7 @@ function clearBatteryDisplay(): void {
 async function loadBatterySavings(fill = false): Promise<void> {
   const current = generation, request = ++batterySavingsRequestId;
   const clearResults = (): void => {
-    for (const id of ["battery-savings-total", "battery-savings-roi", "battery-savings-remaining",
+    for (const id of ["battery-savings-total", "battery-savings-export-energy", "battery-savings-export-value", "battery-savings-roi", "battery-savings-remaining",
       "battery-savings-countdown", "battery-savings-date"]) text(id, "Unavailable");
   };
   const savingsStatus = (message: string): void => {
@@ -520,6 +520,7 @@ async function loadBatterySavings(fill = false): Promise<void> {
       element<HTMLInputElement>("battery-investment").value = String(data.investment_gbp);
       element<HTMLInputElement>("battery-opening").value = String(data.opening_gbp);
       element<HTMLInputElement>("battery-start").value = data.start_date;
+      element<HTMLInputElement>("battery-include-export").checked = data.include_export;
       if (data.capacity_kwh != null) element<HTMLInputElement>("battery-capacity").value = String(data.capacity_kwh);
       if (data.efficiency_pct != null) element<HTMLInputElement>("battery-efficiency").value = String(data.efficiency_pct);
       batterySavingsFormDirty = false;
@@ -532,6 +533,8 @@ async function loadBatterySavings(fill = false): Promise<void> {
       return;
     }
     text("battery-savings-total", money(data.total_savings_gbp));
+    text("battery-savings-export-energy", data.export_kwh == null ? "Unavailable" : `${number(data.export_kwh, 3)} kWh`);
+    text("battery-savings-export-value", money(data.export_value_gbp));
     text("battery-savings-roi", data.roi_pct == null ? "Unavailable" : `${number(data.roi_pct, 1)}%`);
     text("battery-savings-remaining", money(data.remaining_gbp));
     text("battery-savings-countdown", data.payback_days == null ? "Unavailable"
@@ -539,15 +542,18 @@ async function loadBatterySavings(fill = false): Promise<void> {
       : `${number(Math.ceil(data.payback_days), 0)} days`);
     text("battery-savings-date", data.breakeven_at ? new Date(data.breakeven_at).toLocaleDateString()
       : data.payback_days === 0 ? "Not recorded" : "Unavailable");
-    savingsStatus(data.available ? "" : "No intervals with tariff, EV and export evidence are available yet. Check FoxESS, tariff pricing and EV history.");
-    text("battery-savings-results", data.available
-      ? [
+    const status = !data.available ? "No intervals with tariff, EV and export evidence are available yet. Check FoxESS, tariff pricing and EV history."
+      : !data.include_export ? "Export is excluded from savings and ROI. Enable it in Battery savings settings if all export comes from the battery."
+      : data.export_incomplete ? "Export or charging-cost evidence is incomplete; savings and ROI are estimates." : "";
+    savingsStatus([status, data.export_error ? `Export collection: ${data.export_error}.` : ""].filter(Boolean).join(" "));
+    text("battery-savings-results", [
         `Since ${new Date(data.from).toLocaleString()}: peak household import avoided ${money(data.avoided_cost_gbp)}, less allocated charging ${money(data.charge_cost_gbp)}.`,
+        `Supplier export: ${data.export_available_slots} of ${data.export_expected_slots} completed half-hours recorded; ${data.export_priced_slots} priced. Known export charging cost ${money(data.export_charge_cost_gbp)}.`,
+        data.export_last_success ? `Last export collection ${new Date(data.export_last_success).toLocaleString()}.` : "Export collection has not succeeded yet.",
         `Battery sample coverage ${number(data.coverage_pct, 1)}%; tariff, EV and export evidence covers ${number(data.price_coverage_pct, 1)}% of sampled time.`,
         data.attribution_incomplete ? "Some energy or periods could not be attributed; savings are incomplete." : "Missing periods are not included.",
         data.forecast_note,
-      ].filter(Boolean).join(" ")
-      : "");
+      ].filter(Boolean).join(" "));
   } catch (error) {
     if (current !== generation || request !== batterySavingsRequestId) return;
     clearResults();
@@ -607,6 +613,7 @@ async function loadBattery(): Promise<void> {
     if (current !== generation || request !== batteryRequestId) return;
     if (revision !== config.revision) { await loadBattery(); return; }
     if (!batteryConfigMatches(data.config_revision)) return;
+    void loadBatterySavings();
     batteryRecovery = data.recovery; batteryStatusReady = true; batteryRequestError = "";
     chart?.setBattery(data.enabled ? data : undefined);
     showBatteryRecovery();
@@ -1124,12 +1131,13 @@ async function renderDashboard(): Promise<void> {
     Charging: <strong id="battery-charge">Unavailable</strong><br>Discharging: <strong id="battery-discharge">Unavailable</strong><br>
     Inverter-reported export: <strong id="battery-export">Unavailable</strong></p><p id="battery-history-note" class="note"></p>
     <h3>Battery savings estimate</h3><p>Known estimated savings: <strong id="battery-savings-total">Unavailable</strong><br>
+    Accumulated grid export: <strong id="battery-savings-export-energy">Unavailable</strong><br>Estimated export value: <strong id="battery-savings-export-value">Unavailable</strong><br>
     Net ROI: <strong id="battery-savings-roi">Unavailable</strong><br>Remaining to pay back: <strong id="battery-savings-remaining">Unavailable</strong><br>
     Estimated countdown: <strong id="battery-savings-countdown">Unavailable</strong><br>Estimated breakeven: <strong id="battery-savings-date">Unavailable</strong></p>
     <p id="battery-savings-status" class="note" role="status">Loading savings...</p>
     <details id="battery-savings-details"><summary>Battery savings details</summary>
     <p id="battery-savings-results" class="note"></p>
-    <p class="note">Estimates savings from peak-rate household battery use only. Charge costs are allocated to discharged energy using the configured efficiency; unknown opening energy, EV charging and exports are excluded. No solar, export payments, maintenance or financing are included. ROI is (savings minus investment) / investment. Forecasts require nearly complete evidence and are not guaranteed.</p>
+    <p class="note">Estimates savings from peak-rate household battery use. When enabled, supplier-reported export is included, assuming grid-only battery charging and no solar. Known charge costs are allocated to discharged energy using the configured efficiency. Historical export charging costs may be unavailable. Supplier payments are estimates, not confirmed payments. ROI is (savings minus investment) / investment; forecasts are not guaranteed.</p>
     </details>
     <details><summary>Battery samples in selected window</summary><div class="table-scroll"><table><thead><tr><th scope="col">Time</th><th scope="col">State of charge</th><th scope="col">Charge power</th><th scope="col">Discharge power</th><th scope="col">Inverter export power</th><th scope="col">Inverter import power</th></tr></thead><tbody id="battery-readings"></tbody></table></div></details></section>
     </div>
@@ -1224,6 +1232,7 @@ async function renderDashboard(): Promise<void> {
     <label>Battery installation date<input id="battery-start" type="date" required></label>
     <label>Usable battery capacity (kWh)<input id="battery-capacity" type="number" min="0.001" max="10000" step="0.001" required></label>
     <label>Round-trip efficiency (%)<input id="battery-efficiency" type="number" min="0.01" max="100" step="0.01" required></label></div>
+    <label class="check"><input id="battery-include-export" type="checkbox">Include all grid export in battery ROI (no solar or other export source)</label>
     <p class="note">Dates start at midnight in Europe/London. Capacity is the usable discharge-equivalent energy at 100% state of charge. Changing the date, capacity or efficiency requires restarting tracking and removes archived totals. Only retained or recoverable history can be recalculated. Opening savings must be from before the start date.</p>
     <div class="actions"><button type="submit">Save battery savings</button><button id="battery-savings-reset" class="secondary" type="button">Restart savings tracking</button></div><p id="battery-savings-settings-status" role="status"></p></form></section></section>
     </main><main id="daily-page" hidden aria-label="Daily energy analysis"></main>
@@ -1407,6 +1416,7 @@ async function renderDashboard(): Promise<void> {
         start_date: element<HTMLInputElement>("battery-start").value,
         capacity_kwh: element<HTMLInputElement>("battery-capacity").value,
         efficiency_pct: element<HTMLInputElement>("battery-efficiency").value,
+        include_export: element<HTMLInputElement>("battery-include-export").checked,
       });
       await loadBatterySavings(true);
     } catch (error) {
@@ -1424,6 +1434,7 @@ async function renderDashboard(): Promise<void> {
         start_date: element<HTMLInputElement>("battery-start").value,
         capacity_kwh: element<HTMLInputElement>("battery-capacity").value,
         efficiency_pct: element<HTMLInputElement>("battery-efficiency").value,
+        include_export: element<HTMLInputElement>("battery-include-export").checked,
       });
       await loadBatterySavings(true);
     } catch (error) {
