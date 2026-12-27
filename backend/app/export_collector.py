@@ -18,7 +18,7 @@ class ExportCollector:
     def __init__(self, store: Store, report: ExportReport) -> None:
         self.store, self.report = store, report
         self.changed = asyncio.Event()
-        self.inflight: asyncio.Task[None] | None = None
+        self.inflight: asyncio.Task[bool] | None = None
 
     def reconfigure(self) -> None:
         self.changed.set()
@@ -61,7 +61,7 @@ class ExportCollector:
         if (await self.store.capacity())["storage_paused"]:
             raise StoragePressure("Storage capacity exhausted")
         today = now_us() // DAY_US * DAY_US
-        backfill = state["cursor_us"] < today
+        backfill = bool(state["cursor_us"] < today)
         start = state["cursor_us"] if backfill else today if recent else state["revisit_us"]
         start = min(start, today)
         day = datetime.fromtimestamp(start / 1_000_000, UTC).date().isoformat()
